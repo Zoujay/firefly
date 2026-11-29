@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Optional;
 
 @Service
 public class GitHubSubscriptionDeletionStateService {
@@ -30,12 +31,20 @@ public class GitHubSubscriptionDeletionStateService {
         this.clock = clock;
     }
 
+    /**
+     * Marks a subscription DELETING and disables every Pipeline trigger bound to it. Returns empty
+     * when the subscription is already DELETED: repeating DELETE must not move it back to
+     * DELETING, which would need the GitHub connection again and block resubscribing.
+     */
     @Transactional
-    public GitHubSubscriptionDeletionTarget begin(String subscriptionPublicId) {
+    public Optional<GitHubSubscriptionDeletionTarget> begin(String subscriptionPublicId) {
         GitHubRepositorySubscriptionEntity subscription =
             subscriptionRepository
                 .findByPublicId(subscriptionPublicId)
                 .orElseThrow(() -> notFound(subscriptionPublicId));
+        if (subscription.getStatus() == GitHubSubscriptionStatus.DELETED) {
+            return Optional.empty();
+        }
         LocalDateTime now = now();
         subscription
             .setStatus(GitHubSubscriptionStatus.DELETING)
@@ -51,14 +60,38 @@ public class GitHubSubscriptionDeletionStateService {
                     .setUpdatedAt(now));
         triggerConfigRepository.saveAll(configs);
 
-        return new GitHubSubscriptionDeletionTarget(
-            subscription.getId(),
-            subscription.getPublicId(),
-            subscription.getConnectionId(),
-            subscription.getOwner(),
-            subscription.getRepositoryName(),
-            subscription.getWebhookId(),
-            subscription.getRegistrationMode());
+        return Optional.of(
+            new GitHubSubscriptionDeletionTarget(
+                subscription.getId(),
+                subscription.getPublicId(),
+                subscription.getConnectionId(),
+                subscription.getOwner(),
+                subscription.getRepositoryName(),
+                subscription.getWebhookId(),
+                subscription.getRegistrationMode()));
+    }
+
+    /**
+     * Saves a DELETED or ORPHANED subscription that the caller has prepared as a new subscription.
+     * The row keeps its internal ID, which Pipeline trigger configs reference. Locking the row and
+     * checking its status again prevents two concurrent requests from both recreating it.
+     *
+     * <p>Trigger configs disabled by the deletion are deliberately left disabled: the design
+     * requires an administrator to enable them explicitly after resubscribing.
+     */
+    @Transactional
+    public GitHubRepositorySubscriptionEntity reopen(GitHubRepositorySubscriptionEntity prepared) {
+        GitHubRepositorySubscriptionEntity current =
+            subscriptionRepository
+                .findByIdForUpdate(prepared.getId())
+                .orElseThrow(() -> notFound(String.valueOf(prepared.getId())));
+        if (!current.getStatus().isRetired()) {
+            throw new GitHubIntegrationException(
+                HttpStatus.CONFLICT,
+                "GITHUB_SUBSCRIPTION_CONFLICT",
+                "GitHub subscription changed while it was being recreated");
+        }
+        return subscriptionRepository.saveAndFlush(prepared);
     }
 
     @Transactional
