@@ -66,6 +66,12 @@ public class GitHubConnectionDisconnectService {
         List<String> failures = new ArrayList<>();
         for (GitHubRepositorySubscriptionEntity subscription :
             subscriptionRepository.findAllByConnectionId(connection.getId())) {
+            if (subscription.getStatus() == GitHubSubscriptionStatus.DELETED) {
+                // Deleting the subscription already removed its Hook; only detach it.
+                subscription.setConnectionId(null).setUpdatedAt(now());
+                subscriptionRepository.save(subscription);
+                continue;
+            }
             disable(subscription);
             try {
                 if (subscription.getWebhookId() != null) {

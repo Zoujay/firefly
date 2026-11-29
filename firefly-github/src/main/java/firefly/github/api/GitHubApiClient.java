@@ -7,6 +7,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.util.StringUtils;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -206,6 +207,11 @@ public class GitHubApiClient {
         }
     }
 
+    /**
+     * Deletes a repository webhook. GitHub answers 404 when the Hook no longer exists, for example
+     * after an administrator removed it in the repository settings. That is already the requested
+     * end state, so it counts as a successful deletion instead of leaving the subscription stuck.
+     */
     public void deleteWebhook(String token, String owner, String repository, Long webhookId) {
         validateRepository(owner, repository);
         requireWebhookId(webhookId);
@@ -217,6 +223,8 @@ public class GitHubApiClient {
                 token)
                 .retrieve()
                 .toBodilessEntity();
+        } catch (HttpClientErrorException.NotFound exception) {
+            // The Hook is already gone.
         } catch (RestClientException exception) {
             throw upstream("Failed to delete GitHub webhook", exception);
         }

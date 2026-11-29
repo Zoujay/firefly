@@ -6,5 +6,13 @@ public enum GitHubSubscriptionStatus {
     DELETING,
     DELETED,
     ERROR,
-    ORPHANED
+    ORPHANED;
+
+    /**
+     * DELETED and ORPHANED subscriptions no longer accept events. Subscribing the same repository
+     * again recreates them on their existing row.
+     */
+    public boolean isRetired() {
+        return this == DELETED || this == ORPHANED;
+    }
 }

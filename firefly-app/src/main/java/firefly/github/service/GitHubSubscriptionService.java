@@ -33,6 +33,7 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -87,7 +88,24 @@ public class GitHubSubscriptionService {
         List<String> events = normalizeEvents(request.events());
         GitHubRepositorySubscriptionEntity existing =
             subscriptionRepository.findByGithubRepositoryId(repository.id()).orElse(null);
+        if (existing != null && existing.getStatus().isRetired()) {
+            return reopen(
+                connection,
+                existing,
+                repository,
+                owner,
+                repositoryName,
+                events,
+                request.registrationMode());
+        }
         if (existing != null) {
+            if (existing.getStatus() == GitHubSubscriptionStatus.DELETING) {
+                throw new GitHubIntegrationException(
+                    HttpStatus.CONFLICT,
+                    "GITHUB_SUBSCRIPTION_DELETING",
+                    "GitHub subscription deletion has not finished; retry the deletion before"
+                        + " subscribing again");
+            }
             if (existing.getRegistrationMode() != request.registrationMode()) {
                 throw conflict("Subscription registration mode already exists for this repository");
             }
@@ -136,6 +154,41 @@ public class GitHubSubscriptionService {
             return response(subscription, webhookSecret);
         }
         return provisionAuto(connection, subscription, webhookSecret, false);
+    }
+
+    /**
+     * Recreates a DELETED or ORPHANED subscription as a new one for the current connection,
+     * possibly in another registration mode. The old Hook binding is dropped and a new secret is
+     * issued, so a Hook left over in GitHub cannot deliver events until a ping verified with the
+     * new secret binds it again.
+     */
+    private GitHubSubscriptionResponse reopen(
+        GitHubConnectionEntity connection,
+        GitHubRepositorySubscriptionEntity retired,
+        GitHubRepository repository,
+        String owner,
+        String repositoryName,
+        List<String> events,
+        GitHubRegistrationMode registrationMode) {
+        String webhookSecret = randomSecret();
+        EncryptedSecret encrypted = secretCipher.encrypt(webhookSecret);
+        updateRepository(retired, repository, owner, repositoryName, events);
+        retired
+            .setConnectionId(connection.getId())
+            .setRegistrationMode(registrationMode)
+            .setWebhookId(null)
+            .setWebhookSecretCiphertext(encrypted.ciphertext())
+            .setWebhookSecretNonce(encrypted.nonce())
+            .setWebhookSecretKeyVersion(encrypted.keyVersion())
+            .setStatus(GitHubSubscriptionStatus.PROVISIONING)
+            .setLastError("");
+        GitHubRepositorySubscriptionEntity subscription = deletionStateService.reopen(retired);
+        if (registrationMode == GitHubRegistrationMode.MANUAL) {
+            return response(subscription, webhookSecret);
+        }
+        // This repository had a Firefly subscription before, so a single Hook that already uses
+        // the Firefly callback URL is its leftover and is reconciled instead of duplicated.
+        return provisionAuto(connection, subscription, webhookSecret, true);
     }
 
     private GitHubSubscriptionResponse provisionAuto(
@@ -223,7 +276,12 @@ public class GitHubSubscriptionService {
     }
 
     public void delete(String subscriptionPublicId) {
-        GitHubSubscriptionDeletionTarget target = deletionStateService.begin(subscriptionPublicId);
+        Optional<GitHubSubscriptionDeletionTarget> pending =
+            deletionStateService.begin(subscriptionPublicId);
+        if (pending.isEmpty()) {
+            return;
+        }
+        GitHubSubscriptionDeletionTarget target = pending.get();
         if (target.registrationMode() == GitHubRegistrationMode.MANUAL
             && target.webhookId() != null) {
             deletionStateService.fail(

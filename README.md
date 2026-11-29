@@ -361,8 +361,11 @@ GitHub 管理 API 应由反向代理或部署层管理员认证保护；只有�
 | `POST` / `DELETE` | `/api/github/subscriptions/{id}/ping`、`/api/github/subscriptions/{id}` | 测试或删除 Webhook |
 | `POST` | `/api/github/webhooks` | 共享的 GitHub HMAC-SHA256 Webhook 入口 |
 | `GET` / `POST` | `/api/github/deliveries/{deliveryId}`、`.../retry` | 查询或重试 Delivery |
+| `POST` | `/api/github/pipelines/{pipelineId}/trigger/enable` | 显式重新启用 Pipeline 的 GitHub 触发 |
 
 `AUTO` 模式使用 OAuth Token 创建、更新、ping 和删除 GitHub Repository Webhook；`MANUAL` 模式只在首次创建时返回一次 Secret，由管理员在 GitHub 设置中注册。一个 Repository 只有一个 Subscription/Webhook，多条 Pipeline 通过各自的 `github_trigger_config` 共享该订阅，并使用 Pipeline 自身的 `branchPattern` 与 `triggerMatch` 过滤。
+
+删除订阅或断开 Connection 会禁用相关 Pipeline 的触发配置。之后可以用同一个 `PUT` 接口重新订阅该仓库：`DELETED` 或 `ORPHANED` 的订阅会复用原记录重建（可更换注册模式），并生成新的 Secret，`MANUAL` 模式会再返回一次。删除尚未完成（`DELETING`）时重新订阅返回 `409`，需先重试删除；GitHub 上 Hook 已不存在时删除视为成功。重新订阅不会自动恢复触发配置，需要对每条 Pipeline 调用上表的启用接口；订阅必须先回到 `ACTIVE`。
 
 #### Inbox 人工恢复
 
@@ -699,6 +702,8 @@ UUID fields must contain exactly 64 characters, and Pipeline, Stage, and Job nam
 #### GitHub OAuth and Webhooks
 
 Protect the GitHub management APIs with deployment-level administrator access control; only `/api/github/webhooks` is intended for public GitHub delivery. The implementation supports OAuth state/PKCE, encrypted OAuth App tokens and per-repository secrets, `AUTO` or `MANUAL` webhook registration, a single shared callback URL, Delivery idempotency, retry leases, and fan-out to multiple branch-matched Pipelines. GitHub persistence uses application-managed logical references without foreign keys or SQL JOINs.
+
+Deleting a subscription or disconnecting the Connection disables the affected Pipeline triggers. The same repository can be subscribed again: a `DELETED` or `ORPHANED` subscription is recreated on its existing row with a new secret, optionally in the other registration mode. Resubscribing returns `409` while a deletion is still `DELETING`; retry the deletion first, and a Hook that no longer exists in GitHub counts as deleted. Triggers are never restored automatically; once the subscription is `ACTIVE` again, enable each Pipeline with `POST /api/github/pipelines/{pipelineId}/trigger/enable`.
 
 #### Manual Inbox recovery
 
