@@ -3,10 +3,13 @@ package firefly.github;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,14 +66,15 @@ class GitHubSubscriptionDeletionTests {
     void manualDeletionRetainsRemoteWebhookAndMarksSubscriptionOrphaned() {
         when(deletionStateService.begin("subscription"))
             .thenReturn(
-                new GitHubSubscriptionDeletionTarget(
-                    1L,
-                    "subscription",
-                    2L,
-                    "acme",
-                    "repo",
-                    3L,
-                    GitHubRegistrationMode.MANUAL));
+                Optional.of(
+                    new GitHubSubscriptionDeletionTarget(
+                        1L,
+                        "subscription",
+                        2L,
+                        "acme",
+                        "repo",
+                        3L,
+                        GitHubRegistrationMode.MANUAL)));
 
         GitHubIntegrationException exception =
             assertThrows(
@@ -116,7 +120,7 @@ class GitHubSubscriptionDeletionTests {
         GitHubSubscriptionDeletionTarget target = automaticTarget();
         GitHubConnectionEntity connection =
             new GitHubConnectionEntity().setId(2L).setStatus(GitHubConnectionStatus.ACTIVE);
-        when(deletionStateService.begin("subscription")).thenReturn(target);
+        when(deletionStateService.begin("subscription")).thenReturn(Optional.of(target));
         when(connectionRepository.findById(2L)).thenReturn(Optional.of(connection));
         when(secretCipher.decrypt(null, null, null)).thenReturn("token");
 
@@ -132,7 +136,8 @@ class GitHubSubscriptionDeletionTests {
     void automaticDeletionFailureKeepsDeletingState() {
         GitHubConnectionEntity connection =
             new GitHubConnectionEntity().setId(2L).setStatus(GitHubConnectionStatus.ACTIVE);
-        when(deletionStateService.begin("subscription")).thenReturn(automaticTarget());
+        when(deletionStateService.begin("subscription"))
+            .thenReturn(Optional.of(automaticTarget()));
         when(connectionRepository.findById(2L)).thenReturn(Optional.of(connection));
         when(secretCipher.decrypt(null, null, null)).thenReturn("token");
         RuntimeException failure = new IllegalStateException("GitHub unavailable");
@@ -145,6 +150,38 @@ class GitHubSubscriptionDeletionTests {
         verify(deletionStateService)
             .fail(1L, GitHubSubscriptionStatus.DELETING, "GitHub unavailable");
         verify(deletionStateService, never()).complete(1L);
+    }
+
+    @Test
+    void beginLeavesAnAlreadyDeletedSubscriptionUntouched() {
+        GitHubRepositorySubscriptionEntity subscription =
+            new GitHubRepositorySubscriptionEntity()
+                .setId(1L)
+                .setPublicId("subscription")
+                .setRegistrationMode(GitHubRegistrationMode.AUTO)
+                .setStatus(GitHubSubscriptionStatus.DELETED);
+        when(subscriptionRepository.findByPublicId("subscription"))
+            .thenReturn(Optional.of(subscription));
+        GitHubSubscriptionDeletionStateService stateService =
+            new GitHubSubscriptionDeletionStateService(
+                subscriptionRepository, triggerConfigRepository, CLOCK);
+
+        assertTrue(stateService.begin("subscription").isEmpty());
+
+        assertEquals(GitHubSubscriptionStatus.DELETED, subscription.getStatus());
+        verify(subscriptionRepository, never()).save(any());
+        verifyNoInteractions(triggerConfigRepository);
+    }
+
+    @Test
+    void deletingAnAlreadyDeletedSubscriptionIsANoOp() {
+        when(deletionStateService.begin("subscription")).thenReturn(Optional.empty());
+
+        service().delete("subscription");
+
+        verify(deletionStateService).begin("subscription");
+        verifyNoMoreInteractions(deletionStateService);
+        verifyNoInteractions(apiClient, connectionRepository);
     }
 
     private GitHubSubscriptionDeletionTarget automaticTarget() {

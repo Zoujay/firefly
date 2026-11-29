@@ -3,7 +3,10 @@ package firefly.github.dao;
 import firefly.github.model.GitHubRepositorySubscriptionEntity;
 import firefly.github.model.GitHubSubscriptionStatus;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,6 +19,10 @@ public interface GitHubRepositorySubscriptionRepository
     extends JpaRepository<GitHubRepositorySubscriptionEntity, Long> {
 
     Optional<GitHubRepositorySubscriptionEntity> findByPublicId(String publicId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from GitHubRepositorySubscriptionEntity s where s.id = :id")
+    Optional<GitHubRepositorySubscriptionEntity> findByIdForUpdate(@Param("id") Long id);
 
     Optional<GitHubRepositorySubscriptionEntity> findByGithubRepositoryId(Long repositoryId);
 
