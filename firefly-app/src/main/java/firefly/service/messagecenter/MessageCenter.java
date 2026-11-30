@@ -16,6 +16,7 @@ import firefly.service.outbox.OutboxService;
 import firefly.service.pipelinebuild.IPipelineBuildService;
 import firefly.service.pipelineconfig.IPipelineConfigService;
 import firefly.service.pluginbuild.IPluginBuild;
+import firefly.service.pluginbuild.PluginExecution;
 import firefly.service.pluginparser.PluginServiceParser;
 import firefly.service.stagebuild.IStageBuildService;
 import firefly.service.stageconfig.IStageConfigService;
@@ -28,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Slf4j
 @Service
@@ -188,20 +190,96 @@ public class MessageCenter {
         return true;
     }
 
+    /**
+     * Starts a Job: marks the Job and its plugin build RUNNING and returns the plugin run to perform.
+     *
+     * <p>This joins the Inbox message transaction but does not run the plugin. The caller commits
+     * first, which returns the pooled connection and releases the Job row lock, and only then runs
+     * the plugin through {@link firefly.service.pluginbuild.PluginExecutor}. The result comes back
+     * through {@link #onPluginExecuted}.
+     *
+     * <p>If an earlier attempt at this message committed the RUNNING state but never recorded a
+     * plugin result (a crash, or a failure while recording it), the Job is already RUNNING for this
+     * attempt. That case is resumed and the plugin runs again; any other state is an error.
+     */
+    public PluginExecution startJob(TriggerJobMessage jobMessage) {
+        Long jobBuildID = jobMessage.getJobBuildID();
+        Integer executionAttempt = jobMessage.getExecutionAttempt();
+        if (jobMessage.getBuildStatus() != BuildStatus.RUNNING) {
+            throw new IllegalArgumentException(
+                "Only Job RUNNING messages start a plugin: jobBuildID="
+                    + jobBuildID
+                    + ", status="
+                    + jobMessage.getBuildStatus());
+        }
+        JobBuildDto jobBuildDto = jobBuildService.getJobBuildByID(jobBuildID);
+        Boolean started =
+            jobBuildService.updateJobBuildStatus(jobBuildID, BuildStatus.RUNNING, executionAttempt);
+        if (!Boolean.TRUE.equals(started)) {
+            if (!isInterruptedRun(jobBuildDto, executionAttempt)) {
+                throw new IllegalStateException(
+                    "Failed to start job build: jobBuildID="
+                        + jobBuildID
+                        + ", executionAttempt="
+                        + executionAttempt);
+            }
+            log.warn(
+                "Job build {} is already RUNNING for attempt {}; running its plugin again",
+                jobBuildID,
+                executionAttempt);
+        }
+
+        JobConfigDto jobConfigDto = jobConfigService.getJobConfigByID(jobBuildDto.getJobConfigID());
+        PluginType pluginType = jobConfigDto.getPluginType();
+        IPluginBuild pluginBuildService = requirePluginBuildService(pluginType);
+        Long pluginBuildID = pluginBuildService.getPluginBuildIDByJobBuildID(jobBuildID);
+        if (pluginBuildID == null || pluginBuildID <= 0L) {
+            throw new IllegalStateException("Plugin build not found for jobBuildID=" + jobBuildID);
+        }
+        pluginBuildService.startPluginBuild(pluginBuildID, executionAttempt);
+        return new PluginExecution(pluginType, pluginBuildID, jobBuildID, executionAttempt);
+    }
+
+    /**
+     * Records a finished plugin run as a Plugin message in the Outbox. It joins the short
+     * transaction that also marks the Job RUNNING Inbox message SUCCESS, so the result and the
+     * Inbox state commit together.
+     */
+    public void onPluginExecuted(PluginExecution execution, BuildStatus result) {
+        if (!isTerminalStatus(result)) {
+            throw new IllegalArgumentException(
+                "Plugin result must be terminal: pluginBuildID="
+                    + execution.pluginBuildID()
+                    + ", status="
+                    + result);
+        }
+        TriggerPluginMessage pluginMessage =
+            requirePluginBuildService(execution.pluginType())
+                .triggerPluginBuild(
+                    execution.pluginBuildID(), result, execution.executionAttempt());
+        send(KafkaConfiguration.PLUGIN_TOPIC, pluginMessage);
+    }
+
+    /** Handles a Job's terminal result (SUCCESS or FAILURE) reported by its plugin. */
     public Boolean onJobMessage(TriggerJobMessage jobMessage) {
         // step 1. modify job status
         Long jobBuildID = jobMessage.getJobBuildID();
         BuildStatus buildStatus = jobMessage.getBuildStatus();
         Integer executionAttempt = jobMessage.getExecutionAttempt();
+        if (!isTerminalStatus(buildStatus)) {
+            throw new IllegalArgumentException(
+                "Job "
+                    + buildStatus
+                    + " messages are handled by startJob: jobBuildID="
+                    + jobBuildID);
+        }
         JobBuildDto jobBuildDto = jobBuildService.getJobBuildByID(jobBuildID);
         Long stageBuildID = jobBuildDto.getStageBuildID();
-        StageBuildDto stageBuildDto = null;
-        if (isTerminalStatus(buildStatus)) {
-            // All terminal Job results for the same Stage must update and
-            // re-evaluate completion one at a time. The lock is held by the
-            // surrounding message transaction until its Outbox write commits.
-            stageBuildDto = stageBuildService.lockStageBuild(stageBuildID, executionAttempt);
-        }
+        // All terminal Job results for the same Stage must update and
+        // re-evaluate completion one at a time. The lock is held by the
+        // surrounding message transaction until its Outbox write commits.
+        StageBuildDto stageBuildDto =
+            stageBuildService.lockStageBuild(stageBuildID, executionAttempt);
         Boolean result =
             jobBuildService.updateJobBuildStatus(jobBuildID, buildStatus, executionAttempt);
         if (!Boolean.TRUE.equals(result)) {
@@ -260,38 +338,37 @@ public class MessageCenter {
             }
             return true;
         }
-        if (buildStatus.equals(BuildStatus.FAILURE)) {
-            Boolean transitioned =
-                stageBuildService.transitionStageBuildStatus(
-                    stageBuildID,
-                    BuildStatus.RUNNING,
-                    BuildStatus.FAILURE,
-                    executionAttempt);
-            if (!Boolean.TRUE.equals(transitioned)) {
-                log.debug("Stage {} failure transition has already been handled", stageBuildID);
-                return true;
-            }
-            triggerStageMessage.setBuildStatus(BuildStatus.FAILURE);
-            triggerStageMessage.setMessageUUID(
-                BusinessMessageUUID.stage(stageBuildID, executionAttempt, BuildStatus.FAILURE));
-            send(KafkaConfiguration.STAGE_TOPIC, triggerStageMessage);
+
+        // FAILURE
+        Boolean transitioned =
+            stageBuildService.transitionStageBuildStatus(
+                stageBuildID, BuildStatus.RUNNING, BuildStatus.FAILURE, executionAttempt);
+        if (!Boolean.TRUE.equals(transitioned)) {
+            log.debug("Stage {} failure transition has already been handled", stageBuildID);
             return true;
         }
-
-        Long jobConfigID = jobBuildDto.getJobConfigID();
-        JobConfigDto jobConfigDto = jobConfigService.getJobConfigByID(jobConfigID);
-        PluginType pluginType = jobConfigDto.getPluginType();
-        Long pluginBuildID =
-            PluginServiceParser.PLUGIN_BUILD_MAP
-                .get(pluginType)
-                .getPluginBuildIDByJobBuildID(jobBuildID);
-        return PluginServiceParser.PLUGIN_BUILD_MAP
-            .get(pluginType)
-            .executePluginBuild(pluginBuildID, BuildStatus.RUNNING, executionAttempt);
+        triggerStageMessage.setBuildStatus(BuildStatus.FAILURE);
+        triggerStageMessage.setMessageUUID(
+            BusinessMessageUUID.stage(stageBuildID, executionAttempt, BuildStatus.FAILURE));
+        send(KafkaConfiguration.STAGE_TOPIC, triggerStageMessage);
+        return true;
     }
 
     private boolean isTerminalStatus(BuildStatus status) {
         return status == BuildStatus.SUCCESS || status == BuildStatus.FAILURE;
+    }
+
+    private static boolean isInterruptedRun(JobBuildDto jobBuildDto, Integer executionAttempt) {
+        return jobBuildDto.getStatus() == BuildStatus.RUNNING
+            && Objects.equals(jobBuildDto.getExecutionAttempt(), executionAttempt);
+    }
+
+    private static IPluginBuild requirePluginBuildService(PluginType pluginType) {
+        IPluginBuild pluginBuildService = PluginServiceParser.PLUGIN_BUILD_MAP.get(pluginType);
+        if (pluginBuildService == null) {
+            throw new IllegalStateException("Unsupported plugin type: " + pluginType);
+        }
+        return pluginBuildService;
     }
 
     public Boolean onPluginMessage(TriggerPluginMessage pluginMessage) {

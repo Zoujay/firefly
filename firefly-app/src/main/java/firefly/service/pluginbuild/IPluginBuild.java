@@ -15,7 +15,12 @@ public interface IPluginBuild {
 
     Long savePluginBuild(JobBuildContext jobBuildContext);
 
-    Boolean executePluginBuild(Long id, BuildStatus status, Integer executionAttempt);
+    /**
+     * Marks the plugin build RUNNING inside the caller's Job RUNNING message transaction. It must
+     * not do the plugin's work: {@link IPluginRunner#run} does that after the transaction commits.
+     * Calling it again for the same attempt must succeed, so an interrupted run can be retried.
+     */
+    void startPluginBuild(Long id, Integer executionAttempt);
 
     Boolean updatePluginBuild(Long id, BuildStatus status, Integer executionAttempt);
 

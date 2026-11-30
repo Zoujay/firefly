@@ -2,6 +2,7 @@ package firefly.service.messagecenter;
 
 import static firefly.constant.KafkaConfiguration.JOB_TOPIC;
 import static firefly.constant.KafkaConfiguration.PIPELINE_TOPIC;
+import static firefly.constant.KafkaConfiguration.PLUGIN_TOPIC;
 import static firefly.constant.KafkaConfiguration.STAGE_TOPIC;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,6 +15,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import firefly.bean.dto.JobBuildDto;
+import firefly.bean.dto.JobConfigDto;
 import firefly.bean.dto.JobRelationDto;
 import firefly.bean.dto.StageBuildDto;
 import firefly.bean.dto.StageConfigDto;
@@ -30,6 +32,7 @@ import firefly.service.outbox.OutboxService;
 import firefly.service.pipelinebuild.IPipelineBuildService;
 import firefly.service.pipelineconfig.IPipelineConfigService;
 import firefly.service.pluginbuild.IPluginBuild;
+import firefly.service.pluginbuild.PluginExecution;
 import firefly.service.pluginparser.PluginServiceParser;
 import firefly.service.stagebuild.IStageBuildService;
 import firefly.service.stageconfig.IStageConfigService;
@@ -360,6 +363,115 @@ class MessageCenterTests {
             .thenReturn(false);
 
         assertThrows(IllegalStateException.class, () -> messageCenter.onPipelineMessage(message));
+    }
+
+    @Test
+    void startJobMarksJobAndPluginRunningWithoutRunningThePlugin() {
+        TriggerJobMessage message = jobRunningMessage();
+        when(jobBuildService.getJobBuildByID(50L))
+            .thenReturn(jobBuild(BuildStatus.PENDING, 0));
+        when(jobBuildService.updateJobBuildStatus(50L, BuildStatus.RUNNING, 0)).thenReturn(true);
+        stubTextJobConfig();
+
+        PluginExecution execution = messageCenter.startJob(message);
+
+        assertEquals(new PluginExecution(PluginType.TEXT, 70L, 50L, 0), execution);
+        verify(pluginBuildService).startPluginBuild(70L, 0);
+        verify(outboxService, never()).enqueue(any(), any());
+    }
+
+    @Test
+    void startJobRunsThePluginAgainWhenThisAttemptIsAlreadyRunning() {
+        TriggerJobMessage message = jobRunningMessage();
+        when(jobBuildService.getJobBuildByID(50L))
+            .thenReturn(jobBuild(BuildStatus.RUNNING, 0));
+        when(jobBuildService.updateJobBuildStatus(50L, BuildStatus.RUNNING, 0)).thenReturn(false);
+        stubTextJobConfig();
+
+        PluginExecution execution = messageCenter.startJob(message);
+
+        assertEquals(new PluginExecution(PluginType.TEXT, 70L, 50L, 0), execution);
+        verify(pluginBuildService).startPluginBuild(70L, 0);
+    }
+
+    @Test
+    void startJobRejectsAJobThatCannotStart() {
+        TriggerJobMessage message = jobRunningMessage();
+        when(jobBuildService.getJobBuildByID(50L))
+            .thenReturn(jobBuild(BuildStatus.SUCCESS, 0));
+        when(jobBuildService.updateJobBuildStatus(50L, BuildStatus.RUNNING, 0)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> messageCenter.startJob(message));
+
+        verify(pluginBuildService, never()).startPluginBuild(any(), any());
+    }
+
+    @Test
+    void startJobRejectsARunningJobFromAnotherAttempt() {
+        TriggerJobMessage message = jobRunningMessage();
+        when(jobBuildService.getJobBuildByID(50L))
+            .thenReturn(jobBuild(BuildStatus.RUNNING, 1));
+        when(jobBuildService.updateJobBuildStatus(50L, BuildStatus.RUNNING, 0)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> messageCenter.startJob(message));
+
+        verify(pluginBuildService, never()).startPluginBuild(any(), any());
+    }
+
+    @Test
+    void onJobMessageLeavesRunningMessagesToStartJob() {
+        TriggerJobMessage message = jobRunningMessage();
+
+        assertThrows(IllegalArgumentException.class, () -> messageCenter.onJobMessage(message));
+
+        verify(jobBuildService, never()).updateJobBuildStatus(any(), any(), any());
+    }
+
+    @Test
+    void onPluginExecutedEnqueuesThePluginResult() {
+        TriggerPluginMessage result = pluginMessage(BuildStatus.FAILURE);
+        when(pluginBuildService.triggerPluginBuild(70L, BuildStatus.FAILURE, 0)).thenReturn(result);
+
+        messageCenter.onPluginExecuted(
+            new PluginExecution(PluginType.TEXT, 70L, 50L, 0), BuildStatus.FAILURE);
+
+        verify(outboxService).enqueue(PLUGIN_TOPIC, result);
+    }
+
+    @Test
+    void onPluginExecutedRejectsANonTerminalResult() {
+        PluginExecution execution = new PluginExecution(PluginType.TEXT, 70L, 50L, 0);
+
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> messageCenter.onPluginExecuted(execution, BuildStatus.RUNNING));
+
+        verify(outboxService, never()).enqueue(any(), any());
+    }
+
+    private TriggerJobMessage jobRunningMessage() {
+        return new TriggerJobMessage()
+            .setMessageUUID("job-running")
+            .setJobBuildID(50L)
+            .setExecutionAttempt(0)
+            .setBuildStatus(BuildStatus.RUNNING);
+    }
+
+    private JobBuildDto jobBuild(BuildStatus status, Integer executionAttempt) {
+        return new JobBuildDto()
+            .setJobBuildID(50L)
+            .setJobConfigID(60L)
+            .setStageBuildID(10L)
+            .setStatus(status)
+            .setExecutionAttempt(executionAttempt);
+    }
+
+    private void stubTextJobConfig() {
+        JobConfigDto jobConfig = new JobConfigDto();
+        jobConfig.setId(60L);
+        jobConfig.setPluginType(PluginType.TEXT);
+        when(jobConfigService.getJobConfigByID(60L)).thenReturn(jobConfig);
+        when(pluginBuildService.getPluginBuildIDByJobBuildID(50L)).thenReturn(70L);
     }
 
     private void assertPluginTerminalStatusPropagates(BuildStatus status) {

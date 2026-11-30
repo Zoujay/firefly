@@ -8,6 +8,7 @@ import static firefly.constant.KafkaConfiguration.STAGE_TOPIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import firefly.bean.dto.message.TriggerJobMessage;
 import firefly.bean.dto.message.TriggerPipelineMessage;
@@ -19,6 +20,7 @@ import firefly.dao.message.IJobMessageDao;
 import firefly.dao.message.IPipelineMessageDao;
 import firefly.dao.message.IPluginMessageDao;
 import firefly.dao.message.IStageMessageDao;
+import firefly.service.pluginbuild.PluginExecution;
 import firefly.support.MySqlTestcontainersConfiguration;
 
 import org.junit.jupiter.api.Test;
@@ -87,6 +89,10 @@ class MessageFlowIntegrationTests {
                 .setPluginType(PluginType.TEXT)
                 .setPluginBuildID(40L)
                 .setStatus(BuildStatus.SUCCESS);
+        // A Job RUNNING message starts a plugin. The real PluginExecutor runs the mock TEXT
+        // runner after the start transaction commits, and the result goes back to MessageCenter.
+        PluginExecution pluginExecution = new PluginExecution(PluginType.TEXT, 40L, 30L, 0);
+        when(messageCenter.startJob(jobMessage)).thenReturn(pluginExecution);
 
         kafkaTemplate
             .send(PIPELINE_TOPIC, pipelineMessage.getMessageUUID(), pipelineMessage)
@@ -103,7 +109,9 @@ class MessageFlowIntegrationTests {
 
         verify(messageCenter, timeout(15_000)).onPipelineMessage(pipelineMessage);
         verify(messageCenter, timeout(15_000)).onStageMessage(stageMessage);
-        verify(messageCenter, timeout(15_000)).onJobMessage(jobMessage);
+        verify(messageCenter, timeout(15_000)).startJob(jobMessage);
+        verify(messageCenter, timeout(15_000))
+            .onPluginExecuted(pluginExecution, BuildStatus.SUCCESS);
         verify(messageCenter, timeout(15_000)).onPluginMessage(pluginMessage);
 
         assertEquals(1, pipelineMessageDao.countByMessageUUID(pipelineMessage.getMessageUUID()));
