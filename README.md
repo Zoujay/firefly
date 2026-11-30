@@ -264,6 +264,23 @@ java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 
 默认服务地址为 `http://localhost:9999`。Spring Boot Maven 插件将运行目录固定为仓库根目录，因此应用可以读取根目录的 `.env`。
 
+### Web 控制台
+
+应用启动后，浏览器打开 `http://localhost:9999/` 就能使用 Web 控制台。控制台是 `firefly-app/src/main/resources/static` 下的静态页面，由 Spring Boot 直接提供，不需要 Node.js 或单独构建，调用的都是下文列出的 HTTP API。
+
+| 页面 | 功能 |
+| --- | --- |
+| 概览 | 汇总失败或卡住的 Inbox 消息、待处理的 Outbox 事件和 GitHub 连接状态 |
+| 流水线 | 按 UUID 打开流水线并查看阶段与任务结构，新建流水线，运行一次构建，启用 GitHub 触发 |
+| 构建 | 运行流水线、重试失败的构建 |
+| 消息恢复 | 按分类和状态分页查看 Inbox 消息，重试失败消息，重置遗留的 `PROCESSING` 记录 |
+| Outbox 事件 | 按状态查看 Outbox 事件，重新发布，重置遗留的 `PUBLISHING` 记录 |
+| GitHub | 连接或断开 GitHub、订阅仓库、Ping 或删除订阅、查询并重试 Delivery、重新启用流水线触发 |
+
+后端没有流水线、构建和订阅的列表接口，控制台把最近创建或打开过的记录保存在浏览器的 `localStorage` 里，不保存 Secret 和 AK/SK。控制台没有自己的登录，和管理 API 一样需要由反向代理或部署层做访问控制。
+
+如果希望 GitHub 授权完成后回到控制台，把 `GITHUB_REDIRECT_URI` 和 GitHub OAuth App 的 Callback URL 都设为控制台地址，例如 `http://localhost:9999/`，控制台会接手完成授权。保持 `/api/github/oauth/callback` 也可以，只是授权后浏览器显示的是接口返回的 JSON。
+
 ### 配置
 
 | 环境变量 | 默认值 | 必填 | 用途 |
@@ -661,6 +678,23 @@ java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 ```
 
 The default base URL is `http://localhost:9999`. The Spring Boot Maven plugin keeps the working directory at the repository root so the application can load the root `.env` file.
+
+### Web console
+
+Once the application is running, open `http://localhost:9999/` for the web console. It is a set of static files under `firefly-app/src/main/resources/static` served by Spring Boot, with no Node.js toolchain or separate build, and it only calls the HTTP API described below.
+
+| Page | What it does |
+| --- | --- |
+| Overview | Summarises failed or stuck Inbox messages, pending Outbox events and the GitHub connection |
+| Pipelines | Opens a pipeline by UUID with its stage and job structure, creates pipelines, runs a build, re-enables the GitHub trigger |
+| Builds | Runs a pipeline and retries failed builds |
+| Message recovery | Pages through Inbox messages by category and status, retries failures, resets leftover `PROCESSING` rows |
+| Outbox events | Lists Outbox events by status, publishes them again, resets leftover `PUBLISHING` rows |
+| GitHub | Connects or disconnects GitHub, subscribes repositories, pings or deletes subscriptions, looks up and retries deliveries, re-enables pipeline triggers |
+
+The backend has no list endpoints for pipelines, builds or subscriptions, so the console keeps recently created or opened records in the browser's `localStorage`. Secrets and AK/SK values are never stored there. The console has no login of its own; protect it with the reverse proxy or deployment layer, like the admin API.
+
+To return to the console after GitHub authorization, set both `GITHUB_REDIRECT_URI` and the OAuth App callback URL to the console address, for example `http://localhost:9999/`, and the console completes the authorization. Keeping `/api/github/oauth/callback` also works, but the browser then shows the API's JSON response.
 
 ### Configuration
 
