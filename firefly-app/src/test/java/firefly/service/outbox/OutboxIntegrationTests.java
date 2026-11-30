@@ -98,6 +98,9 @@ class OutboxIntegrationTests {
             status -> outboxService.enqueue(STAGE_TOPIC, message));
         Long outboxID =
             outboxEventDao.findByMessageUUID(message.getMessageUUID()).orElseThrow().getId();
+        // Publishing is asynchronous. Wait for the mocked call here so that it cannot land in a
+        // later test, such as the one that expects no publication at all.
+        verify(outboxPublisher, timeout(2_000)).publishOnce(outboxID);
 
         Optional<OutboxPublishTask> claimed = stateService.claim(outboxID, "publisher-1");
         assertTrue(claimed.isPresent());
