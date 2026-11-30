@@ -126,7 +126,7 @@ PUBLISHING ──人工核对并重置──> FAILED ──人工发布──> P
 ```
 
 - 下游事件和业务状态修改在同一个 MySQL 事务中提交。
-- 事务提交后只进行一次 Kafka 发布尝试，没有 Outbox 轮询器。
+- 事务提交后只进行一次 Kafka 发布尝试，没有 Outbox 轮询器。发布在独立的虚拟线程上执行，等待 Kafka 确认时不占用数据库连接。
 - `message_uuid` 是业务幂等键，`id` 是数据库自增主键。
 - `publisher_id` 和条件更新防止多个线程同时发布同一事件。
 - `SENT` 是终态；`PENDING`、`PUBLISHING` 和 `FAILED` 由管理员确认后处理。
@@ -524,7 +524,7 @@ PUBLISHING ──operator reset after verification──> FAILED ──manual pu
 ```
 
 - A downstream event and its business-state update commit in one MySQL transaction.
-- Exactly one normal publish attempt runs after commit; there is no Outbox poller.
+- Exactly one normal publish attempt runs after commit; there is no Outbox poller. It runs on its own virtual thread, so no database connection is held while waiting for the Kafka acknowledgment.
 - `message_uuid` is the business idempotency key, while `id` is the auto-increment database key.
 - `publisher_id` ownership and conditional updates prevent concurrent publication of one event.
 - `SENT` is terminal. Operators explicitly handle `PENDING`, `PUBLISHING`, and `FAILED` records.
