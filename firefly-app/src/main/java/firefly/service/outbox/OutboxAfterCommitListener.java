@@ -15,18 +15,16 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Starts the normal one-time Kafka send only after the MySQL transaction has committed. This is not
- * a recovery poller: if the application stops before or during the send, the durable Outbox state
- * is handled manually.
+ * 在 MySQL 事务提交之后，才发起那一次正常的 Kafka 发送。这不是用于恢复的轮询器：如果应用在发送前或
+ * 发送过程中停止，持久化的 Outbox 状态由人工处理。
  *
- * <p>The send runs on its own virtual thread, not in this callback. Spring calls AFTER_COMMIT
- * listeners before it returns the committed transaction's connection and EntityManager to the pool,
- * so sending here would keep that connection for every Kafka round trip (up to the 10 second
- * acknowledgment wait per event, once for each event the transaction wrote). On the publishing
- * thread a connection is only taken for the short claim and result updates.
+ * <p>发送在独立的虚拟线程上执行，而不是在这个回调里执行。Spring 调用 AFTER_COMMIT 监听器时，还没有把
+ * 已提交事务的连接和 EntityManager 归还连接池，如果在这里发送，每次 Kafka 往返都会占着这个连接
+ * （每个事件最多等待 10 秒确认，事务写入了几个事件就要等几次）。发布线程只在短暂的领取和结果更新时
+ * 占用连接。
  *
- * <p>Events from one transaction may reach Kafka in any order. Only a Stage fanning out its parallel
- * Jobs writes more than one event per transaction, and those are independent of each other.
+ * <p>同一个事务写入的事件到达 Kafka 的顺序不固定。只有 Stage 派发并行 Job 时，一个事务才会写入多个
+ * 事件，而这些事件彼此独立。
  */
 @Slf4j
 @Component
@@ -59,8 +57,8 @@ public class OutboxAfterCommitListener {
         try {
             outboxPublisher.publishOnce(outboxID);
         } catch (RuntimeException exception) {
-            // publishOnce records send failures itself; this only catches a failed claim or
-            // state update, which leaves the row PENDING or PUBLISHING for manual handling.
+            // publishOnce 会自己记录发送失败；这里只兜住领取或状态更新失败的情况，
+            // 此时这一行停在 PENDING 或 PUBLISHING，需要人工处理。
             log.error(
                 "Failed to publish Outbox event {}; manual handling is required",
                 outboxID,

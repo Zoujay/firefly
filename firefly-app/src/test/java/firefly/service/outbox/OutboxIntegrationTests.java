@@ -98,8 +98,8 @@ class OutboxIntegrationTests {
             status -> outboxService.enqueue(STAGE_TOPIC, message));
         Long outboxID =
             outboxEventDao.findByMessageUUID(message.getMessageUUID()).orElseThrow().getId();
-        // Publishing is asynchronous. Wait for the mocked call here so that it cannot land in a
-        // later test, such as the one that expects no publication at all.
+        // 发布是异步的。在这里等到 mock 被调用，避免这次调用落到后面的测试里，
+        // 比如那个期望完全不发布的测试。
         verify(outboxPublisher, timeout(2_000)).publishOnce(outboxID);
 
         Optional<OutboxPublishTask> claimed = stateService.claim(outboxID, "publisher-1");
