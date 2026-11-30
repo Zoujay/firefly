@@ -1,7 +1,5 @@
 package firefly.service.pluginbuild.impl;
 
-import static firefly.constant.KafkaConfiguration.PLUGIN_TOPIC;
-
 import firefly.bean.dto.JobBuildContext;
 import firefly.bean.dto.message.TriggerPluginMessage;
 import firefly.constant.BuildStatus;
@@ -9,13 +7,13 @@ import firefly.constant.PluginType;
 import firefly.dao.pluginbuild.ITextPluginBuildDao;
 import firefly.model.plugin.TextPluginBuild;
 import firefly.service.messagecenter.BusinessMessageUUID;
-import firefly.service.outbox.OutboxService;
 import firefly.service.pluginbuild.IPluginBuild;
 
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
@@ -25,9 +23,6 @@ public class TextPluginBuildServiceImpl implements IPluginBuild {
 
     @Autowired
     private ITextPluginBuildDao textPluginBuildDao;
-
-    @Autowired
-    private OutboxService outboxService;
 
     @Override
     public PluginType getPluginType() {
@@ -61,9 +56,15 @@ public class TextPluginBuildServiceImpl implements IPluginBuild {
         return -1L;
     }
 
+    /**
+     * Joins the Job RUNNING message transaction. The mock run itself lives in {@link
+     * TextPluginRunner}, which is called after this transaction has committed.
+     */
     @Override
-    public Boolean executePluginBuild(Long id, BuildStatus status, Integer executionAttempt) {
-        Integer result = textPluginBuildDao.updatePluginBuildStatus(id, status, executionAttempt);
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void startPluginBuild(Long id, Integer executionAttempt) {
+        Integer result =
+            textPluginBuildDao.updatePluginBuildStatus(id, BuildStatus.RUNNING, executionAttempt);
         if (result == null || result != 1) {
             throw new IllegalStateException(
                 "Failed to start plugin build: pluginBuildID="
@@ -71,15 +72,6 @@ public class TextPluginBuildServiceImpl implements IPluginBuild {
                     + ", executionAttempt="
                     + executionAttempt);
         }
-        // execute
-        log.info(
-            "Executing mock text plugin build: pluginBuildID={}, executionAttempt={}",
-            id,
-            executionAttempt);
-        TriggerPluginMessage triggerPluginMessage =
-            this.triggerPluginBuild(id, BuildStatus.SUCCESS, executionAttempt);
-        outboxService.enqueue(PLUGIN_TOPIC, triggerPluginMessage);
-        return true;
     }
 
     @Override
