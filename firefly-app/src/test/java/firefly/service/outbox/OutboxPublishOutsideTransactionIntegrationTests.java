@@ -39,9 +39,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 
 /**
- * Proves that the after-commit Kafka send does not run on the committing thread: the business
- * transaction returns its connection before Kafka acknowledges, and the publishing thread holds no
- * connection while it waits.
+ * 证明事务提交后的 Kafka 发送不在提交事务的线程上执行：业务事务在 Kafka 确认之前就已归还连接，
+ * 发布线程在等待确认期间也不占用连接。
  */
 @FireflyIntegrationTest
 class OutboxPublishOutsideTransactionIntegrationTests {
@@ -80,8 +79,7 @@ class OutboxPublishOutsideTransactionIntegrationTests {
         doAnswer(
             invocation -> {
                 sendStarted.countDown();
-                // Holds the send open, as a slow Kafka acknowledgment would, until the
-                // committing thread has finished its transaction.
+                // 模拟 Kafka 确认很慢：让发送一直挂起，直到提交事务的线程结束它的事务。
                 boolean released = releaseSend.await(5, TimeUnit.SECONDS);
                 observed.set(observeSend(released));
                 sendObserved.countDown();

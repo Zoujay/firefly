@@ -4,32 +4,30 @@ import firefly.constant.BuildStatus;
 import firefly.constant.PluginType;
 
 /**
- * Does the actual work of a plugin: the part that may take seconds or minutes.
+ * 完成 Plugin 的实际工作，也就是可能耗时数秒乃至数分钟的那一部分。
  *
- * <p>{@link #run} is called by {@link PluginExecutor} after the Job RUNNING message transaction has
- * committed, on a thread with no transaction and no pooled JDBC connection bound to it. Keep it that
- * way:
+ * <p>{@link #run} 由 {@link PluginExecutor} 在 Job RUNNING 消息事务提交之后调用，所在线程上
+ * 既没有绑定事务，也没有绑定池化的 JDBC 连接。请保持这一点：
  *
  * <ul>
- *   <li>Do not annotate implementations with {@code @Transactional}. A transaction around the run
- *       would take a connection from the pool when it begins and keep it until the plugin finishes,
- *       which is exactly what this split exists to prevent.
- *   <li>Everything the run needs should be loaded before it starts, or read through short calls
- *       that commit on their own. Never keep a transaction open across a long wait.
+ *   <li>不要给实现类加 {@code @Transactional}。包住整个运行过程的事务会在开始时从连接池取出
+ *       一个连接，一直占用到 Plugin 结束，而这正是这次拆分要防止的情况。
+ *   <li>运行所需的一切都应在开始前加载好，或通过各自独立提交的短调用读取。绝不要让事务在长时间
+ *       等待期间保持打开。
  * </ul>
  *
- * <p>Bookkeeping in the database (RUNNING marker, result message) stays in {@link IPluginBuild},
- * inside the short transactions that surround the run.
+ * <p>数据库中的状态记录（RUNNING 标记、结果消息）仍放在 {@link IPluginBuild} 中，在运行前后的
+ * 短事务里完成。
  */
 public interface IPluginRunner {
 
     PluginType getPluginType();
 
     /**
-     * Runs the plugin and reports how it ended.
+     * 运行 Plugin，并报告它以何种状态结束。
      *
-     * @return {@link BuildStatus#SUCCESS} or {@link BuildStatus#FAILURE}; any other value, or an
-     *     exception, is recorded as {@link BuildStatus#FAILURE}
+     * @return {@link BuildStatus#SUCCESS} 或 {@link BuildStatus#FAILURE}；返回其他任何值或抛出
+     *     异常，都按 {@link BuildStatus#FAILURE} 记录
      */
     BuildStatus run(PluginExecution execution);
 }

@@ -24,11 +24,10 @@ import java.time.LocalDateTime;
 import java.util.Objects;
 
 /**
- * Common Inbox record for a Kafka message received by Firefly.
+ * Firefly 收到的 Kafka 消息的通用 Inbox 记录。
  *
- * <p>The four concrete Inbox tables persist the original Kafka record before its offset is
- * acknowledged. Besides deduplicating by business UUID, the Inbox records whether business
- * processing is archived, in progress, successful, or waiting for manual recovery after a failure.
+ * <p>四张具体的 Inbox 表会在 offset 被确认之前持久化原始 Kafka 记录。除了按业务 UUID 去重，
+ * Inbox 还记录业务处理是已归档、处理中、已成功，还是失败后等待人工恢复。
  */
 @Getter
 @MappedSuperclass

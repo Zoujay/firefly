@@ -26,9 +26,8 @@ public class OutboxStateService {
     private IOutboxEventDao outboxEventDao;
 
     /**
-     * Atomically performs PENDING/FAILED -> PUBLISHING in an independent transaction. Only the
-     * caller whose conditional update affects one row may send the event, preventing concurrent
-     * manual and after-commit sends.
+     * 在独立事务中原子地完成 PENDING/FAILED -> PUBLISHING。只有条件更新影响到一行的调用方
+     * 才能发送该事件，从而防止人工发送与提交后发送并发进行。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<OutboxPublishTask> claim(Long outboxID, String publisherID) {
@@ -55,8 +54,8 @@ public class OutboxStateService {
     }
 
     /**
-     * Completes the normal PUBLISHING -> SENT transition. Matching the publisher ID prevents an old
-     * worker from completing a newer attempt.
+     * 完成正常的 PUBLISHING -> SENT 流转。匹配 publisher ID，
+     * 可以防止旧的 worker 完成较新的一次尝试。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markSent(Long outboxID, String publisherID) {
@@ -71,8 +70,8 @@ public class OutboxStateService {
     }
 
     /**
-     * Persists PUBLISHING -> FAILED after Kafka reports an error. FAILED is a terminal automatic
-     * state here; an operator explicitly starts any retry.
+     * 在 Kafka 报告错误后持久化 PUBLISHING -> FAILED。这里的 FAILED 是自动流程中的终态；
+     * 任何重试都由管理员显式发起。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markFailed(Long outboxID, String publisherID, Exception exception) {
@@ -92,8 +91,7 @@ public class OutboxStateService {
     }
 
     /**
-     * Converts an abandoned PUBLISHING row to FAILED after an operator has confirmed that its
-     * publisher is no longer active.
+     * 在管理员确认其发布者已不再活动之后，把被遗弃的 PUBLISHING 行转为 FAILED。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean resetPublishing(Long outboxID, String expectedPublisherID, String reason) {

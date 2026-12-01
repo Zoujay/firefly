@@ -32,9 +32,8 @@ public class GitHubSubscriptionDeletionStateService {
     }
 
     /**
-     * Marks a subscription DELETING and disables every Pipeline trigger bound to it. Returns empty
-     * when the subscription is already DELETED: repeating DELETE must not move it back to
-     * DELETING, which would need the GitHub connection again and block resubscribing.
+     * 把订阅标记为 DELETING，并禁用绑定到它的所有 Pipeline 触发。订阅已经是 DELETED 时返回空：
+     * 重复执行 DELETE 不能把它改回 DELETING，否则又要用到 GitHub 连接，还会阻止重新订阅。
      */
     @Transactional
     public Optional<GitHubSubscriptionDeletionTarget> begin(String subscriptionPublicId) {
@@ -72,12 +71,11 @@ public class GitHubSubscriptionDeletionStateService {
     }
 
     /**
-     * Saves a DELETED or ORPHANED subscription that the caller has prepared as a new subscription.
-     * The row keeps its internal ID, which Pipeline trigger configs reference. Locking the row and
-     * checking its status again prevents two concurrent requests from both recreating it.
+     * 保存一个 DELETED 或 ORPHANED 状态、已由调用方准备成新订阅的订阅。这一行保留原来的内部 ID，
+     * Pipeline 的触发配置引用的正是这个 ID。锁住这一行并再次检查状态，可以防止两个并发请求
+     * 都去重新创建它。
      *
-     * <p>Trigger configs disabled by the deletion are deliberately left disabled: the design
-     * requires an administrator to enable them explicitly after resubscribing.
+     * <p>因删除而被禁用的触发配置会刻意保持禁用：按照设计，重新订阅后需要管理员显式启用它们。
      */
     @Transactional
     public GitHubRepositorySubscriptionEntity reopen(GitHubRepositorySubscriptionEntity prepared) {

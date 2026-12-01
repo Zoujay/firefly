@@ -9,7 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Component;
 
-/** Mock TEXT plugin: logs the run and reports success. */
+/** 模拟的 TEXT Plugin：记录运行日志并报告成功。 */
 @Slf4j
 @Component
 public class TextPluginRunner implements IPluginRunner {

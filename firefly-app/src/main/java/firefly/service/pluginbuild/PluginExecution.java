@@ -3,11 +3,10 @@ package firefly.service.pluginbuild;
 import firefly.constant.PluginType;
 
 /**
- * One plugin run that a Job RUNNING message has started and committed.
+ * 由 Job RUNNING 消息启动并已提交的一次 Plugin 运行。
  *
- * <p>It is handed from the message transaction to {@link PluginExecutor}, which runs the plugin
- * after that transaction has committed and its connection has gone back to the pool. It carries
- * only identifiers, so holding it does not keep any JPA entity or database resource alive.
+ * <p>它由消息事务交给 {@link PluginExecutor}，后者在该事务提交、连接归还连接池之后运行 Plugin。
+ * 它只携带标识符，因此持有它不会让任何 JPA 实体或数据库资源保持存活。
  */
 public record PluginExecution(
     PluginType pluginType, Long pluginBuildID, Long jobBuildID, Integer executionAttempt) {

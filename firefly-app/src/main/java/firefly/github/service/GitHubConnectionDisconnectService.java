@@ -67,7 +67,7 @@ public class GitHubConnectionDisconnectService {
         for (GitHubRepositorySubscriptionEntity subscription :
             subscriptionRepository.findAllByConnectionId(connection.getId())) {
             if (subscription.getStatus() == GitHubSubscriptionStatus.DELETED) {
-                // Deleting the subscription already removed its Hook; only detach it.
+                // 删除订阅时已经删掉了它的 Hook，这里只需解除绑定。
                 subscription.setConnectionId(null).setUpdatedAt(now());
                 subscriptionRepository.save(subscription);
                 continue;

@@ -16,9 +16,9 @@ public interface IPluginBuild {
     Long savePluginBuild(JobBuildContext jobBuildContext);
 
     /**
-     * Marks the plugin build RUNNING inside the caller's Job RUNNING message transaction. It must
-     * not do the plugin's work: {@link IPluginRunner#run} does that after the transaction commits.
-     * Calling it again for the same attempt must succeed, so an interrupted run can be retried.
+     * 在调用方的 Job RUNNING 消息事务内，把 Plugin 构建标记为 RUNNING。它不能执行 Plugin 的
+     * 实际工作：那部分由 {@link IPluginRunner#run} 在事务提交后完成。对同一次尝试重复调用必须
+     * 成功，这样被中断的运行才能重试。
      */
     void startPluginBuild(Long id, Integer executionAttempt);
 

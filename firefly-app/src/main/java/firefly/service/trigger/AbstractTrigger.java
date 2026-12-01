@@ -46,9 +46,8 @@ public abstract class AbstractTrigger<T extends BaseTriggerEntity, M extends Bas
                         BuildStatus.RUNNING));
 
         /*
-         * The trigger record and Outbox event share this transaction. A
-         * failure rolls both back, while a commit lets the Outbox listener
-         * publish the Pipeline message after the database state is durable.
+         * 触发记录和 Outbox 事件共用这个事务。失败会让两者一起回滚；
+         * 提交则让 Outbox 监听器在数据库状态持久化之后发布 Pipeline 消息。
          */
         outboxService.enqueue(KafkaConfiguration.PIPELINE_TOPIC, pipelineMessage);
     }

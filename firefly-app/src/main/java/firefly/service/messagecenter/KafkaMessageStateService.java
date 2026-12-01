@@ -39,11 +39,10 @@ public class KafkaMessageStateService {
     private IPluginMessageDao pluginMessageDao;
 
     /**
-     * Atomically changes ARCHIVED or FAILURE to PROCESSING.
+     * 原子地把 ARCHIVED 或 FAILURE 改为 PROCESSING。
      *
-     * <p>The claim is committed before business processing starts so an application crash remains
-     * visible as PROCESSING. Because this is a conditional database update, concurrent automatic or
-     * manual attempts for the same UUID cannot both execute the business handler.
+     * <p>领取在业务处理开始之前就提交，这样应用崩溃后，消息仍以 PROCESSING 状态可见。由于这是一次
+     * 带条件的数据库更新，针对同一个 UUID 的并发自动或手动尝试，不可能都执行到业务处理逻辑。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean claim(MessageCategory category, String messageUUID, String processorID) {
@@ -63,11 +62,10 @@ public class KafkaMessageStateService {
     }
 
     /**
-     * Joins the business transaction and records PROCESSING -> SUCCESS.
+     * 加入业务事务，并记录 PROCESSING -> SUCCESS。
      *
-     * <p>MANDATORY is intentional: the success marker must never commit in a standalone
-     * transaction. It must commit or roll back together with the Pipeline/Stage/Job/Plugin changes
-     * and the downstream Outbox insert.
+     * <p>这里有意使用 MANDATORY：成功标记绝不能在独立的事务中提交，它必须与
+     * Pipeline/Stage/Job/Plugin 的变更以及下游 Outbox 插入一起提交或一起回滚。
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean markSuccess(MessageCategory category, String messageUUID, String processorID) {
@@ -84,8 +82,7 @@ public class KafkaMessageStateService {
     }
 
     /**
-     * Records PROCESSING -> FAILURE after the business transaction has rolled back. A new
-     * transaction is required so the failure evidence survives.
+     * 在业务事务回滚之后记录 PROCESSING -> FAILURE。必须使用新事务，失败的证据才能保留下来。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markFailure(

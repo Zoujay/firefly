@@ -27,8 +27,8 @@ public interface IOutboxEventDao extends JpaRepository<OutboxEvent, Long> {
         OutboxStatus publishStatus, Pageable pageable);
 
     /**
-     * Inserts only a new business message UUID. MySQL returns zero for an ignored duplicate, so the
-     * service does not schedule the same logical message for publication again.
+     * 仅在业务消息 UUID 尚不存在时插入。MySQL 对被忽略的重复行返回 0，
+     * 因此服务层不会再次安排发布同一条逻辑消息。
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(

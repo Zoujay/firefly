@@ -14,14 +14,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Coordinates automatic and operator-triggered Inbox processing.
+ * 协调自动触发和管理员触发的 Inbox 处理。
  *
- * <p>There is deliberately no Inbox poller. New records are processed once by the listener after
- * ACK. ARCHIVED, PROCESSING, or FAILURE records left by a crash or exception remain durable and are
- * resumed only through the manual recovery API.
+ * <p>这里有意不设 Inbox 轮询器。新记录在 ACK 之后由监听器处理一次。因崩溃或异常遗留下来的
+ * ARCHIVED、PROCESSING 或 FAILURE 记录会持久保留，只能通过人工恢复 API 继续处理。
  *
- * <p>This class is not transactional, and must not be called from inside a transaction: it runs
- * plugins between two short transactions, while the calling thread holds no pooled connection.
+ * <p>本类不是事务性的，也不能在事务内部调用：它在两个短事务之间运行 Plugin，此时调用线程不持有
+ * 任何池化连接。
  */
 @Slf4j
 @Service
@@ -46,8 +45,8 @@ public class KafkaMessageProcessingCoordinator {
             Optional<PluginExecution> pluginExecution =
                 processingTransaction.process(category, messageUUID, processorID);
             if (pluginExecution.isPresent()) {
-                // The Job RUNNING transaction has committed: its connection is back in the
-                // pool and the Job row is unlocked while the plugin runs.
+                // Job RUNNING 事务已经提交：Plugin 运行期间，它的连接已回到连接池，
+                // Job 行也没有被锁住。
                 BuildStatus result = pluginExecutor.execute(pluginExecution.get());
                 processingTransaction.completePluginExecution(
                     category, messageUUID, processorID, pluginExecution.get(), result);

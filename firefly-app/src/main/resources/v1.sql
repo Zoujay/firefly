@@ -1,5 +1,5 @@
--- Complete Firefly schema for new installations.
--- All tables and Stage ordering constraints are defined in this file.
+-- 新安装使用的完整 Firefly 表结构。
+-- 所有表和 Stage 排序约束都定义在这个文件中。
 
 CREATE TABLE `firefly`.`pipeline_config`
 (
@@ -404,10 +404,9 @@ CREATE TABLE `firefly`.`plugin_message`
 );
 
 
--- Outbox persists outbound Kafka events in the same MySQL transaction as the
--- corresponding business state change. It closes the database-commit/Kafka-send
--- gap without polling: one publish attempt runs after commit, and PENDING,
--- PUBLISHING, or FAILED events are recovered manually.
+-- Outbox 在对应业务状态变更所在的同一个 MySQL 事务中，持久化要发往 Kafka 的事件。
+-- 它不依赖轮询，就弥补了数据库提交与 Kafka 发送之间的缺口：提交后进行一次发布尝试，
+-- PENDING、PUBLISHING 或 FAILED 状态的事件由人工恢复。
 CREATE TABLE `firefly`.`outbox_event`
 (
     `id`                     BIGINT        NOT NULL AUTO_INCREMENT,

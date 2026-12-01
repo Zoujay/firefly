@@ -208,9 +208,8 @@ public class GitHubApiClient {
     }
 
     /**
-     * Deletes a repository webhook. GitHub answers 404 when the Hook no longer exists, for example
-     * after an administrator removed it in the repository settings. That is already the requested
-     * end state, so it counts as a successful deletion instead of leaving the subscription stuck.
+     * 删除仓库的 webhook。Hook 已经不存在时 GitHub 会返回 404，例如管理员已经在仓库设置里删掉了它。
+     * 这本来就是要达到的最终状态，所以算作删除成功，而不是让订阅卡住。
      */
     public void deleteWebhook(String token, String owner, String repository, Long webhookId) {
         validateRepository(owner, repository);
@@ -224,7 +223,7 @@ public class GitHubApiClient {
                 .retrieve()
                 .toBodilessEntity();
         } catch (HttpClientErrorException.NotFound exception) {
-            // The Hook is already gone.
+            // Hook 已经不存在了。
         } catch (RestClientException exception) {
             throw upstream("Failed to delete GitHub webhook", exception);
         }

@@ -8,9 +8,8 @@ import firefly.bean.dto.message.TriggerStageMessage;
 import firefly.github.message.GitHubWebhookMessage;
 
 /**
- * Builds a stable Kafka key for the business execution represented by a message. The key
- * deliberately excludes status and message UUID: events for the same build attempt stay in one
- * partition and retain their order, while unrelated builds can still be consumed in parallel.
+ * 为消息所代表的业务执行构建稳定的 Kafka key。这个 key 刻意不包含状态和消息 UUID：
+ * 同一次构建尝试的事件留在同一个分区并保持顺序，而互不相关的构建仍可以并行消费。
  */
 public final class BusinessMessageKey {
 

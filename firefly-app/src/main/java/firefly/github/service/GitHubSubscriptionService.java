@@ -157,10 +157,9 @@ public class GitHubSubscriptionService {
     }
 
     /**
-     * Recreates a DELETED or ORPHANED subscription as a new one for the current connection,
-     * possibly in another registration mode. The old Hook binding is dropped and a new secret is
-     * issued, so a Hook left over in GitHub cannot deliver events until a ping verified with the
-     * new secret binds it again.
+     * 把 DELETED 或 ORPHANED 状态的订阅作为当前连接下的新订阅重新创建，注册方式可以和以前不同。
+     * 旧的 Hook 绑定会被丢弃，并签发新的 secret，因此 GitHub 上遗留的 Hook 在通过新 secret 校验的
+     * ping 重新绑定之前，无法投递事件。
      */
     private GitHubSubscriptionResponse reopen(
         GitHubConnectionEntity connection,
@@ -186,8 +185,8 @@ public class GitHubSubscriptionService {
         if (registrationMode == GitHubRegistrationMode.MANUAL) {
             return response(subscription, webhookSecret);
         }
-        // This repository had a Firefly subscription before, so a single Hook that already uses
-        // the Firefly callback URL is its leftover and is reconciled instead of duplicated.
+        // 这个仓库以前有过 Firefly 订阅，所以唯一一个已经使用 Firefly 回调地址的 Hook
+        // 就是它遗留下来的，会直接复用并更新（reconcile），而不是再创建一个重复的。
         return provisionAuto(connection, subscription, webhookSecret, true);
     }
 

@@ -61,7 +61,7 @@ public class MessageCenter {
     private OutboxService outboxService;
 
     public Boolean onPipelineMessage(TriggerPipelineMessage pipelineMessage) {
-        // step 1. modify pipeline status
+        // 第 1 步：修改 Pipeline 状态
         Long pipelineBuildID = pipelineMessage.getPipelineBuildID();
         BuildStatus buildStatus = pipelineMessage.getBuildStatus();
         Integer executionAttempt = pipelineMessage.getExecutionAttempt();
@@ -81,7 +81,7 @@ public class MessageCenter {
         if (buildStatus.equals(BuildStatus.FAILURE)) {
             return true;
         }
-        // generate stage message
+        // 生成 Stage 消息
         TriggerStageMessage triggerStageMessage =
             this.assembleTriggerStageMessage(pipelineBuildID, buildStatus);
         send(KafkaConfiguration.STAGE_TOPIC, triggerStageMessage);
@@ -89,7 +89,7 @@ public class MessageCenter {
     }
 
     public Boolean onStageMessage(TriggerStageMessage stageMessage) {
-        // step 1. modify stage status
+        // 第 1 步：修改 Stage 状态
         Long stageBuildID = stageMessage.getStageBuildID();
         StageBuildDto stageBuildDto = stageBuildService.getStageBuildByID(stageBuildID);
         Long stageConfigID = stageBuildDto.getStageConfigID();
@@ -178,7 +178,7 @@ public class MessageCenter {
             send(KafkaConfiguration.PIPELINE_TOPIC, triggerPipelineMessage);
             return true;
         }
-        // assemble job message
+        // 组装 Job 消息
         List<TriggerJobMessage> jobMessages =
             this.assembleTriggerRunnableJobMessages(stageConfigID, stageBuildID);
         for (TriggerJobMessage jobMessage : jobMessages) {
@@ -191,16 +191,15 @@ public class MessageCenter {
     }
 
     /**
-     * Starts a Job: marks the Job and its plugin build RUNNING and returns the plugin run to perform.
+     * 启动一个 Job：把 Job 及其 Plugin 构建标记为 RUNNING，并返回待执行的 Plugin 运行。
      *
-     * <p>This joins the Inbox message transaction but does not run the plugin. The caller commits
-     * first, which returns the pooled connection and releases the Job row lock, and only then runs
-     * the plugin through {@link firefly.service.pluginbuild.PluginExecutor}. The result comes back
-     * through {@link #onPluginExecuted}.
+     * <p>本方法加入 Inbox 消息事务，但不运行 Plugin。调用方先提交事务，借此归还池化连接并释放
+     * Job 行锁，之后才通过 {@link firefly.service.pluginbuild.PluginExecutor} 运行 Plugin。
+     * 运行结果经由 {@link #onPluginExecuted} 传回。
      *
-     * <p>If an earlier attempt at this message committed the RUNNING state but never recorded a
-     * plugin result (a crash, or a failure while recording it), the Job is already RUNNING for this
-     * attempt. That case is resumed and the plugin runs again; any other state is an error.
+     * <p>如果之前处理这条消息时已提交了 RUNNING 状态，却始终没有记录 Plugin 结果（进程崩溃，或记录
+     * 结果时出错），那么在本次执行尝试下，该 Job 已经是 RUNNING。这种情况会接着处理，Plugin 重新
+     * 运行一次；其他任何状态都视为错误。
      */
     public PluginExecution startJob(TriggerJobMessage jobMessage) {
         Long jobBuildID = jobMessage.getJobBuildID();
@@ -241,9 +240,8 @@ public class MessageCenter {
     }
 
     /**
-     * Records a finished plugin run as a Plugin message in the Outbox. It joins the short
-     * transaction that also marks the Job RUNNING Inbox message SUCCESS, so the result and the
-     * Inbox state commit together.
+     * 把一次已结束的 Plugin 运行记录为 Outbox 中的一条 Plugin 消息。它加入的短事务同时会把
+     * Job RUNNING 这条 Inbox 消息标记为 SUCCESS，因此运行结果和 Inbox 状态一起提交。
      */
     public void onPluginExecuted(PluginExecution execution, BuildStatus result) {
         if (!isTerminalStatus(result)) {
@@ -260,9 +258,9 @@ public class MessageCenter {
         send(KafkaConfiguration.PLUGIN_TOPIC, pluginMessage);
     }
 
-    /** Handles a Job's terminal result (SUCCESS or FAILURE) reported by its plugin. */
+    /** 处理 Job 的 Plugin 上报的终态结果（SUCCESS 或 FAILURE）。 */
     public Boolean onJobMessage(TriggerJobMessage jobMessage) {
-        // step 1. modify job status
+        // 第 1 步：修改 Job 状态
         Long jobBuildID = jobMessage.getJobBuildID();
         BuildStatus buildStatus = jobMessage.getBuildStatus();
         Integer executionAttempt = jobMessage.getExecutionAttempt();
@@ -275,9 +273,9 @@ public class MessageCenter {
         }
         JobBuildDto jobBuildDto = jobBuildService.getJobBuildByID(jobBuildID);
         Long stageBuildID = jobBuildDto.getStageBuildID();
-        // All terminal Job results for the same Stage must update and
-        // re-evaluate completion one at a time. The lock is held by the
-        // surrounding message transaction until its Outbox write commits.
+        // 同一个 Stage 下的所有 Job 终态结果，必须逐个更新并重新判断
+        // Stage 是否完成。这把锁由外层的消息事务持有，直到该事务的
+        // Outbox 写入提交为止。
         StageBuildDto stageBuildDto =
             stageBuildService.lockStageBuild(stageBuildID, executionAttempt);
         Boolean result =
@@ -293,7 +291,7 @@ public class MessageCenter {
             this.assembleTriggerStageByJobMessage(
                 stageBuildID, BuildStatus.RUNNING, executionAttempt);
         if (buildStatus == BuildStatus.SUCCESS) {
-            // todo check stage status
+            // todo 检查 Stage 状态
             if (stageBuildDto.getStatus() == BuildStatus.FAILURE) {
                 return false;
             }
@@ -509,9 +507,9 @@ public class MessageCenter {
 
     private void send(String topic, KafkaBusinessMessage message) {
         /*
-         * Do not send Kafka inside the business transaction. enqueue() uses
-         * Propagation.MANDATORY, so the build-state change and Outbox row are
-         * atomic in MySQL; the actual Kafka send begins only after commit.
+         * 不要在业务事务内发送 Kafka 消息。enqueue() 使用 Propagation.MANDATORY，
+         * 因此构建状态的变更与 Outbox 行在 MySQL 中是原子的；真正的 Kafka 发送
+         * 要等事务提交之后才开始。
          */
         outboxService.enqueue(topic, message);
     }

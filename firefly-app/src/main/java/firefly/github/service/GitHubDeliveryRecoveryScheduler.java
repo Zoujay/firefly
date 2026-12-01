@@ -41,8 +41,7 @@ public class GitHubDeliveryRecoveryScheduler {
                     try {
                         processingService.process(delivery.getDeliveryId());
                     } catch (RuntimeException ignored) {
-                        // The processing service persists the retry state and error
-                        // summary.
+                        // 重试状态和错误摘要由处理服务负责保存。
                     }
                 });
     }
