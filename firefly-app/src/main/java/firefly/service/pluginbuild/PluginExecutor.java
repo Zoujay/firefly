@@ -13,17 +13,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Runs a started plugin outside of any transaction.
+ * 在任何事务之外运行一个已启动的 Plugin。
  *
- * <p>This bean is deliberately not transactional. The caller must have committed the message
- * transaction first, so that the plugin, however long it takes, holds neither a pooled connection
- * nor the row locks taken while starting the Job. The guard below turns a regression into an
- * immediate error instead of a connection pool that slowly runs dry.
+ * <p>这个 bean 有意不做成事务性的。调用方必须先提交消息事务，这样无论 Plugin 运行多久，都既不
+ * 占用池化连接，也不持有启动 Job 时加上的行锁。一旦出现回归，下面的检查会让它立即报错，而不是
+ * 让连接池慢慢被耗尽。
  *
- * <p>A plugin that throws or returns a non-terminal status counts as a failed build. That failure
- * then travels the normal Plugin -> Job -> Stage -> Pipeline path. Infrastructure problems, such as
- * a missing runner or a call made inside a transaction, are thrown instead so that the Inbox message
- * fails and can be retried after the cause is fixed.
+ * <p>Plugin 抛出异常或返回非终态状态，都算作构建失败，这个失败随后沿正常的
+ * Plugin -> Job -> Stage -> Pipeline 路径传递。基础设施问题（例如缺少 runner，或在事务内部
+ * 调用）则直接抛出异常，让 Inbox 消息失败，待原因修复后再重试。
  */
 @Slf4j
 @Component

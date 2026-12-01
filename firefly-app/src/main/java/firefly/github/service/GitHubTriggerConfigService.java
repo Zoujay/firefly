@@ -33,10 +33,9 @@ public class GitHubTriggerConfigService {
     }
 
     /**
-     * Explicitly re-enables the GitHub trigger of a Pipeline, for example after its repository was
-     * subscribed again. Resubscribing never does this by itself, so an administrator decides which
-     * Pipelines resume CI/CD. The subscription row is locked so the change cannot interleave with
-     * a deletion that is disabling the same triggers.
+     * 显式重新启用某个 Pipeline 的 GitHub 触发，例如在它的仓库重新订阅之后。重新订阅本身
+     * 从不做这件事，由管理员决定哪些 Pipeline 恢复 CI/CD。这里会锁住订阅行，避免这次修改与
+     * 正在禁用同一批触发的删除操作交错执行。
      */
     @Transactional
     public GitHubTriggerConfigResponse enable(Long pipelineId) {

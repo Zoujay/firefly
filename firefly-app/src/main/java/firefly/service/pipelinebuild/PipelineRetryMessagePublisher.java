@@ -18,10 +18,9 @@ public class PipelineRetryMessagePublisher {
     private OutboxService outboxService;
 
     /*
-     * BEFORE_COMMIT is required here: OutboxService uses MANDATORY and must
-     * join retryPipeline's existing transaction. AFTER_COMMIT would be too
-     * late—the transaction would already be closed and the Outbox insert
-     * could no longer be atomic with the retry state changes.
+     * 这里必须用 BEFORE_COMMIT：OutboxService 使用 MANDATORY，必须加入
+     * retryPipeline 已有的事务。AFTER_COMMIT 就太晚了——那时事务已经关闭，
+     * Outbox 插入无法再与重试的状态变更保持原子性。
      */
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void publish(PipelineRetryPreparedEvent event) {

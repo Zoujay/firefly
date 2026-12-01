@@ -57,8 +57,8 @@ public class TextPluginBuildServiceImpl implements IPluginBuild {
     }
 
     /**
-     * Joins the Job RUNNING message transaction. The mock run itself lives in {@link
-     * TextPluginRunner}, which is called after this transaction has committed.
+     * 加入 Job RUNNING 消息事务。模拟运行本身位于 {@link TextPluginRunner}，它在本事务提交之后
+     * 才被调用。
      */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
@@ -80,7 +80,7 @@ public class TextPluginBuildServiceImpl implements IPluginBuild {
         if (result != null) {
             return result == 1;
         }
-        // execute
+        // 执行
         log.warn(
             "Failed to update text plugin build status: pluginBuildID={}, status={},"
                 + " executionAttempt={}",

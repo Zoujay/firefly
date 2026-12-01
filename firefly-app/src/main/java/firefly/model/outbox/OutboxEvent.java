@@ -24,12 +24,11 @@ import org.hibernate.annotations.CreationTimestamp;
 import java.time.LocalDateTime;
 
 /**
- * Durable record of a Kafka message that Firefly intends to publish.
+ * Firefly 准备发布的 Kafka 消息的持久化记录。
  *
- * <p>Outbox solves the gap between changing MySQL state and sending Kafka: the business changes
- * and this row are committed in one database transaction. Kafka publication happens only after that
- * commit. A crash or send failure therefore leaves an explicit PENDING/PUBLISHING/FAILED row for
- * manual recovery instead of silently losing the downstream event.
+ * <p>Outbox 用来弥合修改 MySQL 状态与发送 Kafka 之间的缺口：业务变更和这一行在同一个数据库
+ * 事务中提交。Kafka 发布只在这次提交之后进行。因此，崩溃或发送失败会留下一条明确的
+ * PENDING/PUBLISHING/FAILED 行供人工恢复，而不是悄无声息地丢掉下游事件。
  */
 @Getter
 @Entity
@@ -49,8 +48,7 @@ public class OutboxEvent {
     private Long id;
 
     /**
-     * Stable business idempotency key. The numeric ID is only the database identity; duplicate
-     * logical events are still rejected by this UUID.
+     * 稳定的业务幂等键。数字 ID 只是数据库层面的标识；重复的逻辑事件仍靠这个 UUID 拒绝。
      */
     @Column(name = "message_uuid", nullable = false, updatable = false, length = 36)
     private String messageUUID = StringUtils.EMPTY;

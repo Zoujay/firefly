@@ -56,7 +56,7 @@
                     <version>3.5.3</version>
                     <configuration>
                         <systemPropertyVariables>
-                            <!-- Docker Engine 29 rejects the docker-java default API 1.32. -->
+                            <!-- Docker Engine 29 不接受 docker-java 默认使用的 API 1.32。 -->
                             <api.version>1.41</api.version>
                         </systemPropertyVariables>
                     </configuration>

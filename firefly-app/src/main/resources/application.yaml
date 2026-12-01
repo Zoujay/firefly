@@ -43,8 +43,8 @@ spring:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
       properties:
-        # Reduce duplicate writes during a single producer session. The durable
-        # Outbox and consumer Inbox still provide recovery across process crashes.
+        # 减少单个 producer 会话内的重复写入。进程崩溃后的恢复
+        # 仍然依靠持久化的 Outbox 和消费端的 Inbox。
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
 

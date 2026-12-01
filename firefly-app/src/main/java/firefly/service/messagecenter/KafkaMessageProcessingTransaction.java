@@ -20,25 +20,25 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 
 /**
- * Executes archived Inbox messages in short MySQL transactions.
+ * 在短 MySQL 事务中执行已归档的 Inbox 消息。
  *
- * <p>For most messages one transaction does everything: the business state, every downstream
- * Outbox insert, and the Inbox PROCESSING -> SUCCESS transition commit together. Any exception
- * rolls all of them back; the coordinator then records FAILURE in a separate transaction.
+ * <p>对大多数消息来说，一个事务就完成全部工作：业务状态、每一条下游 Outbox 插入，以及 Inbox 的
+ * PROCESSING -> SUCCESS 状态转换一起提交。任何异常都会把它们全部回滚；随后协调器在另一个事务中
+ * 记录 FAILURE。
  *
- * <p>A Job RUNNING message also runs a plugin, which may take minutes. Running it here would keep a
- * pooled connection and the Job row lock for the whole run, so the work is split:
+ * <p>Job RUNNING 消息还要运行 Plugin，可能耗时数分钟。如果在这里运行，整个运行期间都会占着一个
+ * 池化连接和 Job 行锁，因此把工作拆开：
  *
  * <ol>
- *   <li>{@link #process} marks the Job and plugin build RUNNING and commits, leaving the Inbox
- *       message PROCESSING. It returns the plugin run to perform.
- *   <li>The coordinator runs the plugin with no transaction open.
- *   <li>{@link #completePluginExecution} writes the plugin result to the Outbox and marks the Inbox
- *       message SUCCESS in one transaction.
+ *   <li>{@link #process} 把 Job 和 Plugin 构建标记为 RUNNING 并提交，Inbox 消息保持
+ *       PROCESSING。它返回待执行的 Plugin 运行。
+ *   <li>协调器在没有打开任何事务的情况下运行 Plugin。
+ *   <li>{@link #completePluginExecution} 在同一个事务中把 Plugin 结果写入 Outbox，并把 Inbox
+ *       消息标记为 SUCCESS。
  * </ol>
  *
- * <p>If the process stops between steps 1 and 3, the message stays PROCESSING and is recovered
- * through the existing reset-processing and retry endpoints; the retry runs the plugin again.
+ * <p>如果进程在第 1 步和第 3 步之间停止，消息会停在 PROCESSING，需要通过现有的 reset-processing
+ * 和 retry 接口恢复；重试时会再次运行 Plugin。
  */
 @Service
 public class KafkaMessageProcessingTransaction {
@@ -53,11 +53,11 @@ public class KafkaMessageProcessingTransaction {
     private ObjectMapper objectMapper;
 
     /**
-     * Processes one message.
+     * 处理一条消息。
      *
-     * @return the plugin run to perform after this transaction commits, when the message started a
-     *     Job. The Inbox message is then still PROCESSING and must be finished with {@link
-     *     #completePluginExecution}. Empty when the message is fully processed and marked SUCCESS.
+     * @return 消息启动了一个 Job 时，返回本事务提交后要执行的 Plugin 运行；此时 Inbox 消息仍是
+     *     PROCESSING，必须通过 {@link #completePluginExecution} 完成。消息已完全处理并标记为
+     *     SUCCESS 时返回空。
      */
     @Transactional(rollbackFor = Exception.class)
     public Optional<PluginExecution> process(
@@ -75,11 +75,10 @@ public class KafkaMessageProcessingTransaction {
     }
 
     /**
-     * Records the result of a plugin run started by {@link #process} and finishes its Inbox message.
+     * 记录由 {@link #process} 启动的 Plugin 运行的结果，并完成对应的 Inbox 消息。
      *
-     * <p>Fails if the message is no longer PROCESSING under this processor, for example because an
-     * operator reset it while the plugin was running. The result is then discarded, and the
-     * operator's retry runs the plugin again.
+     * <p>如果消息已不再是由当前 processor 持有的 PROCESSING 状态，就会失败，例如管理员在 Plugin
+     * 运行期间重置了它。此时运行结果会被丢弃，管理员发起的重试会再次运行 Plugin。
      */
     @Transactional(rollbackFor = Exception.class)
     public void completePluginExecution(

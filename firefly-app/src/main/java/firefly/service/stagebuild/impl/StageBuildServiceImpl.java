@@ -41,9 +41,8 @@ public class StageBuildServiceImpl implements IStageBuildService {
     }
 
     /**
-     * Serializes terminal Job handling for one Stage inside the caller's business transaction. The
-     * database lock is held until Job state, Stage state, Inbox success, and the downstream Outbox
-     * row commit together.
+     * 在调用方的业务事务中，把同一个 Stage 的 Job 终态处理串行化。数据库锁会一直持有，
+     * 直到 Job 状态、Stage 状态、Inbox 成功状态和下游 Outbox 行一起提交。
      */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)

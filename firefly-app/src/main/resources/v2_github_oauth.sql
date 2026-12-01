@@ -1,6 +1,6 @@
--- Forward-only migration for existing v1 Firefly installations.
--- Relationships are logical IDs: this migration intentionally creates no
--- database foreign keys. Apply exactly once and record the checksum externally.
+-- 面向已有 v1 Firefly 安装的只进不退迁移脚本。
+-- 表之间的关系使用逻辑 ID：本迁移刻意不创建数据库外键。
+-- 只执行一次，并在外部记录脚本的校验和（checksum）。
 
 ALTER TABLE `firefly`.`pipeline_config`
     ADD COLUMN `branch_pattern` VARCHAR(512) NOT NULL DEFAULT '' AFTER `origin_id`;

@@ -89,8 +89,8 @@ class MessageFlowIntegrationTests {
                 .setPluginType(PluginType.TEXT)
                 .setPluginBuildID(40L)
                 .setStatus(BuildStatus.SUCCESS);
-        // A Job RUNNING message starts a plugin. The real PluginExecutor runs the mock TEXT
-        // runner after the start transaction commits, and the result goes back to MessageCenter.
+        // Job RUNNING 消息会启动一个 Plugin。真实的 PluginExecutor 在启动事务提交后运行
+        // 模拟的 TEXT runner，结果再交回 MessageCenter。
         PluginExecution pluginExecution = new PluginExecution(PluginType.TEXT, 40L, 30L, 0);
         when(messageCenter.startJob(jobMessage)).thenReturn(pluginExecution);
 

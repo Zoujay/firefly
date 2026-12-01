@@ -27,13 +27,11 @@ public class OutboxPublisher {
     private ObjectMapper objectMapper;
 
     /**
-     * Performs exactly one publication attempt; there is deliberately no loop, scheduler, or
-     * database poller. Normal writes call this once after commit, while PENDING/FAILED records are
-     * retried through the manual administration endpoint.
+     * 只执行一次发布尝试；刻意不设循环、调度器或数据库轮询器。正常写入在提交后调用这里一次，
+     * 而 PENDING/FAILED 记录则通过人工管理接口重试。
      *
-     * <p>State transitions are PENDING/FAILED -> PUBLISHING -> SENT or FAILED. A process crash
-     * while sending leaves PUBLISHING, which an operator first resets to FAILED after checking
-     * Kafka, then explicitly retries.
+     * <p>状态流转为 PENDING/FAILED -> PUBLISHING -> SENT 或 FAILED。进程在发送期间崩溃会让
+     * 记录停在 PUBLISHING，管理员先检查 Kafka，把它重置为 FAILED，然后再显式重试。
      */
     public boolean publishOnce(Long outboxID) {
         String publisherID = UUID.randomUUID().toString();

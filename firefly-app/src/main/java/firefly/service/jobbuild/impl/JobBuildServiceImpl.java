@@ -124,9 +124,8 @@ public class JobBuildServiceImpl implements IJobBuildService {
     }
 
     /**
-     * Uses a locking read after the Stage row has been locked. Locking reads bypass a stale
-     * REPEATABLE READ snapshot, so the last terminal Job transaction observes every previously
-     * committed Job result.
+     * 在 Stage 行已被加锁之后执行加锁读。加锁读会绕过过期的 REPEATABLE READ 快照，
+     * 因此最后一个处理 Job 终态的事务能看到此前所有已提交的 Job 结果。
      */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)

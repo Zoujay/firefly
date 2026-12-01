@@ -64,7 +64,7 @@ public class PipelineConfigServiceImpl implements IPipelineConfigService {
         pipelineConfigDao.save(pipelineModel);
         Long pipelineId = pipelineModel.getId();
 
-        // save origin info
+        // 保存来源信息
         Long originID =
             OriginCenter.TriggerOriginMap.get(pipelineModel.getTriggerOrigin())
                 .saveTriggerOrigin(pipelineConfigRequest.getOriginInfo(), pipelineId);

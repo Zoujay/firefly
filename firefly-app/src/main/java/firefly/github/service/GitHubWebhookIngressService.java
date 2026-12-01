@@ -81,7 +81,7 @@ public class GitHubWebhookIngressService {
                         throw forbidden();
                     }
                 } catch (DataIntegrityViolationException duplicate) {
-                    // A concurrent request persisted the same Delivery first.
+                    // 并发的另一个请求已经先保存了同一个 Delivery。
                 }
             }
             return new GitHubWebhookResponse("DUPLICATE", deliveryId, eventType);

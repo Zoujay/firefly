@@ -56,9 +56,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 
 /**
- * Proves that a plugin runs after the Job RUNNING transaction has committed: while it runs, the
- * worker thread holds no transaction or pooled connection, and the Job row is neither locked nor
- * hidden from other sessions.
+ * 证明 Plugin 在 Job RUNNING 事务提交之后才运行：运行期间，工作线程不持有任何事务或池化连接，
+ * Job 行既没有被锁住，也没有对其他会话隐藏。
  */
 @FireflyIntegrationTest
 class PluginExecutionOutsideTransactionIntegrationTests {
@@ -185,8 +184,8 @@ class PluginExecutionOutsideTransactionIntegrationTests {
         Fixture fixture = createPendingTextJob();
         TriggerJobMessage message = archiveJobRunning(fixture);
 
-        // The first processor commits the RUNNING state and then disappears before the plugin
-        // result is recorded, as a crash would leave it.
+        // 第一个 processor 提交了 RUNNING 状态，随后在 Plugin 结果记录之前消失，
+        // 就像进程崩溃后留下的局面。
         String crashedProcessor = UUID.randomUUID().toString();
         assertTrue(
             stateService.claim(MessageCategory.JOB, message.getMessageUUID(), crashedProcessor));
@@ -226,7 +225,7 @@ class PluginExecutionOutsideTransactionIntegrationTests {
                     PluginType.TEXT, fixture.pluginBuildID(), fixture.jobBuildID(), 0));
     }
 
-    /** Runs on the worker thread from inside the plugin; the probes use another thread. */
+    /** 在工作线程上从 Plugin 内部执行；各项探测使用另一个线程。 */
     private RunObservation observeRun(Fixture fixture, TriggerJobMessage message)
         throws Exception {
         boolean transactionActive = TransactionSynchronizationManager.isActualTransactionActive();
@@ -257,8 +256,8 @@ class PluginExecutionOutsideTransactionIntegrationTests {
     }
 
     /**
-     * Waits briefly for the pool to report no checked-out connections. A background task may borrow
-     * one for a moment; a connection held by the plugin run would never come back.
+     * 短暂等待，直到连接池报告没有被借出的连接。后台任务可能会短暂借用一个连接；而被 Plugin
+     * 运行占用的连接永远不会归还。
      */
     private int awaitNoActiveConnections() throws Exception {
         HikariDataSource hikari = dataSource.unwrap(HikariDataSource.class);

@@ -9,8 +9,8 @@ public enum GitHubSubscriptionStatus {
     ORPHANED;
 
     /**
-     * DELETED and ORPHANED subscriptions no longer accept events. Subscribing the same repository
-     * again recreates them on their existing row.
+     * DELETED 和 ORPHANED 状态的订阅不再接收事件。
+     * 再次订阅同一个仓库时，会在原来那一行上重新创建订阅。
      */
     public boolean isRetired() {
         return this == DELETED || this == ORPHANED;
