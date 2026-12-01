@@ -1,9 +1,13 @@
 package firefly.service.messagecenter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import firefly.constant.BuildStatus;
+import firefly.dao.message.IInvalidKafkaMessageDao;
 import firefly.dao.message.IPipelineMessageDao;
+import firefly.model.message.InvalidKafkaMessage;
 import firefly.support.FireflyIntegrationTest;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -21,6 +25,67 @@ class KafkaMessageJpaIntegrationTests {
 
     @Autowired
     private IPipelineMessageDao pipelineMessageDao;
+
+    @Autowired
+    private IInvalidKafkaMessageDao invalidKafkaMessageDao;
+
+    @Test
+    void recordsInvalidMessagesAndStillArchivesTheRestOfTheBatch() {
+        String messageUUID = BusinessMessageUUID.pipeline(9_999_997L, 0, BuildStatus.RUNNING);
+        String oversizedKey = "k".repeat(600);
+        List<ConsumerRecord<String, String>> batch =
+            List.of(
+                new ConsumerRecord<>("pipeline_message", 0, 9_999_971L, oversizedKey, "not json"),
+                new ConsumerRecord<>(
+                    "pipeline_message",
+                    0,
+                    9_999_972L,
+                    messageUUID,
+                    "{\"messageUUID\":\"" + messageUUID + "\"}"),
+                new ConsumerRecord<>("pipeline_message", 0, 9_999_973L, null, null));
+
+        KafkaMessageSaveResult result = kafkaMessageStore.savePipelineMessages(batch);
+
+        assertEquals(List.of(batch.get(1)), result.newMessages());
+        assertEquals(0, result.duplicateCount());
+        assertEquals(2, result.invalidCount());
+        assertEquals(1, pipelineMessageDao.countByMessageUUID(messageUUID));
+
+        InvalidKafkaMessage notJson =
+            invalidKafkaMessageDao
+                .findByTopicAndKafkaPartitionAndKafkaOffset("pipeline_message", 0, 9_999_971L)
+                .orElseThrow();
+        assertEquals("not json", notJson.getPayload());
+        assertEquals("payload is not valid JSON", notJson.getReason());
+        assertEquals("k".repeat(512), notJson.getMessageKey());
+        assertNotNull(notJson.getReceivedAt());
+
+        InvalidKafkaMessage nullPayload =
+            invalidKafkaMessageDao
+                .findByTopicAndKafkaPartitionAndKafkaOffset("pipeline_message", 0, 9_999_973L)
+                .orElseThrow();
+        assertEquals("", nullPayload.getPayload());
+        assertEquals("", nullPayload.getMessageKey());
+        assertEquals("payload is null", nullPayload.getReason());
+    }
+
+    @Test
+    void recordsARedeliveredInvalidMessageOnlyOnce() {
+        ConsumerRecord<String, String> invalid =
+            new ConsumerRecord<>("pipeline_message", 0, 9_999_961L, null, "{}");
+
+        KafkaMessageSaveResult first = kafkaMessageStore.savePipelineMessages(List.of(invalid));
+        KafkaMessageSaveResult redelivered =
+            kafkaMessageStore.savePipelineMessages(List.of(invalid));
+
+        assertEquals(1, first.invalidCount());
+        assertEquals(1, redelivered.invalidCount());
+        // 第二次保存没有因为唯一索引而失败；这个查询在出现两条记录时会抛出异常。
+        assertTrue(
+            invalidKafkaMessageDao
+                .findByTopicAndKafkaPartitionAndKafkaOffset("pipeline_message", 0, 9_999_961L)
+                .isPresent());
+    }
 
     @Test
     void savesTheSameBusinessUUIDOnlyOnceAcrossDifferentKafkaOffsets() {

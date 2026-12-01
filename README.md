@@ -116,6 +116,7 @@ PROCESSING ──人工核对并重置──> FAILURE ──人工重试──> 
 - 业务状态修改、下游 Outbox 插入和 Inbox 的 `PROCESSING → SUCCESS` 在同一个事务中提交。
 - 单条消息失败不会中断同批其他虚拟线程，错误信息保存在 `last_error`。
 - `SUCCESS` 是终态；仓库中没有 Inbox 定时扫描或自动重试。
+- 无法归档的消息（不是合法 JSON、不是 JSON 对象，或缺少合法的 `messageUUID`）不会进入 Inbox，也不会让同一批的其他消息归档失败：它被单独跳过，Kafka 位置、Key、原文和原因写入 `invalid_kafka_message` 表，与这一批的 Inbox 写入在同一个事务中提交。这张表目前没有管理接口，需要直接查询数据库。
 
 #### Outbox
 
@@ -197,7 +198,7 @@ docker run -d \
   mysql:8.4
 ```
 
-`v1.sql` 是新环境的完整建表脚本，只会在空数据卷第一次初始化时自动执行。
+`v1.sql` 是新环境的完整建表脚本，只会在空数据卷第一次初始化时自动执行。已有环境升级时，需要手动执行一次同目录下的 `v3_invalid_kafka_message.sql`，新增 `invalid_kafka_message` 表。
 
 ```bash
 docker exec firefly-mysql sh -c \
@@ -514,6 +515,7 @@ PROCESSING ──operator reset after verification──> FAILURE ──manual r
 - Business state, downstream Outbox rows, and `PROCESSING → SUCCESS` commit in one transaction.
 - One failed message does not stop other virtual-thread tasks from the same batch; diagnostic text is stored in `last_error`.
 - `SUCCESS` is terminal. There is no Inbox scheduler, scanner, or automatic retry.
+- A message that cannot be archived (not valid JSON, not a JSON object, or without a valid `messageUUID`) never enters the Inbox and does not fail the rest of its batch. It is skipped on its own, and its Kafka position, key, payload, and reason are written to the `invalid_kafka_message` table in the same transaction as the batch's Inbox rows. The table has no admin endpoint yet; query the database directly.
 
 #### Outbox
 
@@ -595,7 +597,7 @@ docker run -d \
   mysql:8.4
 ```
 
-`v1.sql` is the complete schema for a new environment. The MySQL image runs it only when initializing an empty volume.
+`v1.sql` is the complete schema for a new environment. The MySQL image runs it only when initializing an empty volume. When upgrading an existing environment, run `v3_invalid_kafka_message.sql` from the same directory once by hand to add the `invalid_kafka_message` table.
 
 ```bash
 docker exec firefly-mysql sh -c \

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import firefly.constant.BuildStatus;
+import firefly.dao.message.IInvalidKafkaMessageDao;
 import firefly.dao.message.IJobMessageDao;
 import firefly.dao.message.IPipelineMessageDao;
 import firefly.dao.message.IPluginMessageDao;
@@ -30,6 +31,9 @@ class KafkaMessageStoreTests {
 
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
+
+    @Mock
+    private IInvalidKafkaMessageDao invalidKafkaMessageDao;
 
     @Mock
     private IPipelineMessageDao pipelineMessageDao;
@@ -93,15 +97,85 @@ class KafkaMessageStoreTests {
     }
 
     @Test
-    void rejectsMessageWithoutBusinessUUID() {
+    void skipsAndRecordsMessageWithoutBusinessUUID() {
+        ConsumerRecord<String, String> message =
+            new ConsumerRecord<>("pipeline_message", 0, 1L, null, "{}");
+
+        KafkaMessageSaveResult result = kafkaMessageStore.savePipelineMessages(List.of(message));
+
+        verify(invalidKafkaMessageDao)
+            .insertIfAbsent("pipeline_message", 0, 1L, "", "{}", "messageUUID is missing");
+        verifyNoInteractions(pipelineMessageDao, stageMessageDao, jobMessageDao, pluginMessageDao);
+        assertEquals(List.of(), result.newMessages());
+        assertEquals(0, result.duplicateCount());
+        assertEquals(1, result.invalidCount());
+    }
+
+    @Test
+    void savesTheValidMessagesOfABatchThatContainsInvalidOnes() {
+        String messageUUID = BusinessMessageUUID.pipeline(11L, 0, BuildStatus.RUNNING);
+        ConsumerRecord<String, String> notJson =
+            new ConsumerRecord<>("pipeline_message", 0, 1L, "key-1", "not json");
+        ConsumerRecord<String, String> valid = record("pipeline_message", 0, 2L, messageUUID);
+        ConsumerRecord<String, String> nullPayload =
+            new ConsumerRecord<>("pipeline_message", 0, 3L, "key-3", null);
+        when(pipelineMessageDao.insertIfAbsent(
+            messageUUID,
+            valid.topic(),
+            valid.partition(),
+            valid.offset(),
+            valid.key(),
+            valid.value()))
+            .thenReturn(1);
+
+        KafkaMessageSaveResult result =
+            kafkaMessageStore.savePipelineMessages(List.of(notJson, valid, nullPayload));
+
+        verify(invalidKafkaMessageDao)
+            .insertIfAbsent(
+                "pipeline_message", 0, 1L, "key-1", "not json", "payload is not valid JSON");
+        verify(invalidKafkaMessageDao)
+            .insertIfAbsent("pipeline_message", 0, 3L, "key-3", "", "payload is null");
+        assertEquals(List.of(valid), result.newMessages());
+        assertEquals(0, result.duplicateCount());
+        assertEquals(2, result.invalidCount());
+    }
+
+    @Test
+    void recordsEveryKindOfInvalidPayloadWithItsReason() {
+        List<ConsumerRecord<String, String>> messages =
+            List.of(
+                new ConsumerRecord<>("pipeline_message", 0, 1L, null, "[1]"),
+                new ConsumerRecord<>("pipeline_message", 0, 2L, null, "{\"messageUUID\":7}"),
+                new ConsumerRecord<>("pipeline_message", 0, 3L, null, "{\"messageUUID\":\"x\"}"));
+
+        KafkaMessageSaveResult result = kafkaMessageStore.savePipelineMessages(messages);
+
+        verify(invalidKafkaMessageDao)
+            .insertIfAbsent("pipeline_message", 0, 1L, "", "[1]", "payload is not a JSON object");
+        verify(invalidKafkaMessageDao)
+            .insertIfAbsent(
+                "pipeline_message", 0, 2L, "", "{\"messageUUID\":7}", "messageUUID is missing");
+        verify(invalidKafkaMessageDao)
+            .insertIfAbsent(
+                "pipeline_message",
+                0,
+                3L,
+                "",
+                "{\"messageUUID\":\"x\"}",
+                "messageUUID is not a valid UUID");
+        assertEquals(3, result.invalidCount());
+        verifyNoInteractions(pipelineMessageDao);
+    }
+
+    @Test
+    void stillReportsAnInvalidMessageToCallersThatReadItsUUID() {
         ConsumerRecord<String, String> message =
             new ConsumerRecord<>("pipeline_message", 0, 1L, null, "{}");
 
         assertThrows(
-            IllegalArgumentException.class,
-            () -> kafkaMessageStore.savePipelineMessages(List.of(message)));
-
-        verifyNoInteractions(pipelineMessageDao, stageMessageDao, jobMessageDao, pluginMessageDao);
+            InvalidKafkaMessageException.class,
+            () -> kafkaMessageStore.extractMessageUUID(message));
     }
 
     @Test

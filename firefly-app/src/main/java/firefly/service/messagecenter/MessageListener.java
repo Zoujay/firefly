@@ -154,10 +154,11 @@ public class MessageListener {
     private void logPersistenceResult(
         MessageCategory messageCategory, int receivedCount, KafkaMessageSaveResult saveResult) {
         log.info(
-            "Archived {} message batch: received={}, new={}, duplicate={}",
+            "Archived {} message batch: received={}, new={}, duplicate={}, invalid={}",
             messageCategory,
             receivedCount,
             saveResult.newMessages().size(),
-            saveResult.duplicateCount());
+            saveResult.duplicateCount(),
+            saveResult.invalidCount());
     }
 }

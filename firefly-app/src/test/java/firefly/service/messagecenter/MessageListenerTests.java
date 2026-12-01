@@ -266,7 +266,7 @@ class MessageListenerTests {
         List<ConsumerRecord<String, String>> messages =
             List.of(record("pipeline_message", 0, 10L, duplicate));
         when(kafkaMessageStore.savePipelineMessages(messages))
-            .thenReturn(new KafkaMessageSaveResult(List.of(), 1));
+            .thenReturn(new KafkaMessageSaveResult(List.of(), 1, 0));
 
         messageListener.onPipelineMessage(messages, acknowledgment);
 
@@ -293,7 +293,7 @@ class MessageListenerTests {
                 record("pipeline_message", 0, 10L, duplicate),
                 record("pipeline_message", 0, 11L, newMessage));
         when(kafkaMessageStore.savePipelineMessages(messages))
-            .thenReturn(new KafkaMessageSaveResult(List.of(messages.get(1)), 1));
+            .thenReturn(new KafkaMessageSaveResult(List.of(messages.get(1)), 1, 0));
 
         messageListener.onPipelineMessage(messages, acknowledgment);
 
@@ -305,7 +305,7 @@ class MessageListenerTests {
     }
 
     private KafkaMessageSaveResult saved(List<ConsumerRecord<String, String>> messages) {
-        return new KafkaMessageSaveResult(messages, 0);
+        return new KafkaMessageSaveResult(messages, 0, 0);
     }
 
     private ConsumerRecord<String, String> record(

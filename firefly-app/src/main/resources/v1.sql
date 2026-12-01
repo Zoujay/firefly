@@ -404,6 +404,25 @@ CREATE TABLE `firefly`.`plugin_message`
 );
 
 
+-- 无法写入 Inbox 的 Kafka 消息：不是合法 JSON、不是 JSON 对象，或缺少合法的 messageUUID。
+-- 这类消息会被单独跳过并正常 ACK，不影响同一批里的其他消息；这里保留位置、原文和原因，
+-- 供人工排查。同一个位置只记录一次。
+CREATE TABLE `firefly`.`invalid_kafka_message`
+(
+    `id`              BIGINT(20)    NOT NULL AUTO_INCREMENT,
+    `topic`           VARCHAR(249)  NOT NULL,
+    `kafka_partition` INT           NOT NULL,
+    `kafka_offset`    BIGINT        NOT NULL,
+    `message_key`     VARCHAR(512)  NOT NULL DEFAULT '',
+    `payload`         LONGTEXT      NOT NULL,
+    `reason`          VARCHAR(2048) NOT NULL DEFAULT '',
+    `received_at`     DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `uidx_invalid_kafka_message_position` (`topic`, `kafka_partition`, `kafka_offset`),
+    INDEX        `idx_invalid_kafka_message_received_at` (`received_at`, `id`)
+);
+
+
 -- Outbox 在对应业务状态变更所在的同一个 MySQL 事务中，持久化要发往 Kafka 的事件。
 -- 它不依赖轮询，就弥补了数据库提交与 Kafka 发送之间的缺口：提交后进行一次发布尝试，
 -- PENDING、PUBLISHING 或 FAILED 状态的事件由人工恢复。
