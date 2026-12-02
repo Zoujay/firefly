@@ -300,7 +300,7 @@ java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 | `POST` | `/manual_trigger/pipeline` | 创建并触发 Pipeline Build，返回 Build ID |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | 在原记录上重试失败的 Pipeline Build |
 
-UUID 字段必须是 64 个字符，Pipeline、Stage 和 Job 名称必须是 10–64 个字符。`stageConfigs` 至少要有一个 Stage，每个 Stage 至少要有一个 Job：`jobConfigs` 和其中的每条 Job Chain 都不能为空，否则返回 `400`。以下请求创建一个包含单 Stage、单 Job Chain 和 `TEXT` Plugin 的配置：
+UUID 字段必须是 64 个字符，Pipeline、Stage 和 Job 名称必须是 10–64 个字符。`stageConfigs` 至少要有一个 Stage，每个 Stage 至少要有一个 Job：`jobConfigs` 和其中的每条 Job Chain 都不能为空，否则返回 `400`。`branchPattern` 只有 GitHub 自动触发的 Pipeline（`triggerOrigin` 为 `GITHUB` 且 `triggerModel` 为 `AUTOMATIC`）必须填写，其余 Pipeline 可以省略。以下请求创建一个包含单 Stage、单 Job Chain 和 `TEXT` Plugin 的配置：
 
 ```bash
 curl -X POST http://localhost:9999/create/pipeline \
@@ -699,7 +699,7 @@ Other important defaults:
 | `POST` | `/manual_trigger/pipeline` | Create and trigger a Pipeline Build; returns its Build ID |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | Retry a failed Pipeline on its existing Build rows |
 
-UUID fields must contain exactly 64 characters, and Pipeline, Stage, and Job names must contain 10–64 characters. `stageConfigs` must contain at least one Stage, and every Stage at least one Job: neither `jobConfigs` nor any Job Chain in it may be empty, otherwise the request returns `400`. The Chinese quick-start section contains complete create, query, and trigger examples that can be used unchanged.
+UUID fields must contain exactly 64 characters, and Pipeline, Stage, and Job names must contain 10–64 characters. `stageConfigs` must contain at least one Stage, and every Stage at least one Job: neither `jobConfigs` nor any Job Chain in it may be empty, otherwise the request returns `400`. `branchPattern` is required only for automatically triggered GitHub Pipelines (`triggerOrigin` `GITHUB` with `triggerModel` `AUTOMATIC`); other Pipelines may omit it. The Chinese quick-start section contains complete create, query, and trigger examples that can be used unchanged.
 
 #### GitHub OAuth and Webhooks
 

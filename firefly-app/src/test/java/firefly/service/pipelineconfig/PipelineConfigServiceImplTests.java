@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import firefly.bean.dto.PipelineConfigDto;
+import firefly.bean.vo.request.PipelineConfigRequest;
 import firefly.constant.TriggerMatch;
 import firefly.constant.TriggerModel;
 import firefly.constant.TriggerOrigin;
@@ -32,5 +33,24 @@ class PipelineConfigServiceImplTests {
         assertAll(
             () -> assertEquals("test-pipeline", result.getName()),
             () -> assertEquals("VOLCANO", result.getTriggerOrigin()));
+    }
+
+    @Test
+    void assemblePipelineModelSavesAMissingBranchPatternAsEmpty() {
+        PipelineConfigRequest request = new PipelineConfigRequest();
+
+        PipelineModel result = pipelineConfigService.assemblePipelineModel(request, -1L);
+
+        assertEquals("", result.getBranchPattern());
+    }
+
+    @Test
+    void assemblePipelineModelKeepsTheBranchPatternOfTheRequest() {
+        PipelineConfigRequest request = new PipelineConfigRequest();
+        request.setBranchPattern("release/");
+
+        PipelineModel result = pipelineConfigService.assemblePipelineModel(request, -1L);
+
+        assertEquals("release/", result.getBranchPattern());
     }
 }
