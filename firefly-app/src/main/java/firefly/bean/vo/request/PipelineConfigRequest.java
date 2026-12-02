@@ -7,6 +7,7 @@ import firefly.constant.TriggerModel;
 import firefly.constant.TriggerOrigin;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -48,7 +49,9 @@ public class PipelineConfigRequest implements Serializable {
 
     @NotNull
     private JsonNode originInfo;
-    @NotNull
+    // 至少要有一个 Stage。没有 Stage 的 Pipeline 触发后找不到可运行的 Stage，
+    // 构建会一直停在未完成的状态，所以在创建时就拒绝。
+    @NotEmpty
     @Valid
     private List<StageConfigRequest> stageConfigs;
 }
