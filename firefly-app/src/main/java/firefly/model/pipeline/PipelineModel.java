@@ -42,6 +42,7 @@ public class PipelineModel {
     @Column(name = "origin_id")
     private Long originID = -1L;
 
+    // 与 branch_pattern 列的默认值一致：该列不允许为 NULL，空字符串表示没有配置分支。
     @Column(name = "branch_pattern")
-    private String branchPattern;
+    private String branchPattern = "";
 }

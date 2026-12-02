@@ -215,7 +215,9 @@ public class PipelineConfigServiceImpl implements IPipelineConfigService {
         pipelineModel.setTriggerMatch(request.getTriggerMatch());
         pipelineModel.setTriggerOrigin(request.getTriggerOrigin());
         pipelineModel.setOriginID(originID);
-        pipelineModel.setBranchPattern(request.getBranchPattern());
+        // 只有 GitHub 自动触发的 Pipeline 必须带 branchPattern，其余的可以不带。
+        // branch_pattern 列不允许为 NULL，所以没有带时保存为空字符串。
+        pipelineModel.setBranchPattern(Objects.requireNonNullElse(request.getBranchPattern(), ""));
         return pipelineModel;
     }
 

@@ -3,6 +3,7 @@ package firefly.github.service;
 import firefly.dao.pipelineconfig.IPipelineConfigDao;
 import firefly.github.dao.GitHubTriggerConfigRepository;
 import firefly.github.dao.GitHubWebhookDeliveryRepository;
+import firefly.github.model.GitHubDeliveryPipelineStatus;
 import firefly.github.model.GitHubDeliveryStatus;
 import firefly.github.model.GitHubTriggerConfigEntity;
 import firefly.github.model.GitHubWebhookDeliveryEntity;
@@ -10,10 +11,13 @@ import firefly.github.webhook.GitHubWebhookEvent;
 import firefly.github.webhook.GitHubWebhookEventParser;
 import firefly.model.pipeline.PipelineModel;
 
+import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+@Slf4j
 @Service
 public class GitHubWebhookProcessingService {
 
@@ -81,13 +86,43 @@ public class GitHubWebhookProcessingService {
                 .forEach(pipeline -> pipelines.put(pipeline.getId(), pipeline));
 
             int matches = 0;
+            List<String> errors = new ArrayList<>();
+            List<RuntimeException> failures = new ArrayList<>();
             for (GitHubTriggerConfigEntity config : configs) {
                 PipelineModel pipeline = pipelines.get(config.getPipelineId());
                 if (pipeline == null || !triggerMatcher.matches(event, config, pipeline)) {
                     continue;
                 }
-                invocationService.invoke(event, pipeline);
                 matches++;
+                try {
+                    invocationService.invoke(event, pipeline);
+                } catch (RuntimeException exception) {
+                    // 一条 Pipeline 触发失败不能挡住同一个仓库的其他 Pipeline：
+                    // 记下这条的失败，继续触发其余的。
+                    log.error(
+                        "GitHub delivery {} failed to trigger pipeline {}",
+                        deliveryId,
+                        pipeline.getId(),
+                        exception);
+                    String error = describe(exception);
+                    errors.add("pipeline " + pipeline.getId() + ": " + error);
+                    failures.add(exception);
+                    recordPipelineFailure(delivery, pipeline.getId(), error);
+                }
+            }
+            if (!failures.isEmpty()) {
+                // 只要有一条失败，整个 Delivery 就要重试；重试时已经成功的 Pipeline 会被跳过。
+                IllegalStateException failure =
+                    new IllegalStateException(
+                        "Failed to trigger "
+                            + failures.size()
+                            + " of "
+                            + matches
+                            + " matched pipelines: "
+                            + String.join("; ", errors),
+                        failures.get(0));
+                failures.stream().skip(1).forEach(failure::addSuppressed);
+                throw failure;
             }
             stateService.finish(
                 deliveryId,
@@ -102,5 +137,31 @@ public class GitHubWebhookProcessingService {
                 exception.getMessage());
             throw exception;
         }
+    }
+
+    private void recordPipelineFailure(
+        GitHubWebhookDeliveryEntity delivery, Long pipelineId, String error) {
+        GitHubDeliveryPipelineStatus status =
+            stateService.isLastAttempt(delivery)
+                ? GitHubDeliveryPipelineStatus.DEAD
+                : GitHubDeliveryPipelineStatus.RETRYABLE;
+        try {
+            invocationService.recordFailure(delivery.getDeliveryId(), pipelineId, status, error);
+        } catch (RuntimeException exception) {
+            // 失败记录本身写不进去时只打日志：不能因此中断其余 Pipeline，
+            // Delivery 仍然会被标记为失败并带上错误摘要。
+            log.error(
+                "Failed to record the trigger failure of pipeline {} for GitHub delivery {}",
+                pipelineId,
+                delivery.getDeliveryId(),
+                exception);
+        }
+    }
+
+    private static String describe(RuntimeException exception) {
+        String message = exception.getMessage();
+        return message == null || message.isBlank()
+            ? exception.getClass().getSimpleName()
+            : message;
     }
 }

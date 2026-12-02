@@ -55,9 +55,7 @@ public class GitHubDeliveryStateService {
                         new IllegalStateException(
                             "GitHub delivery was not found: " + deliveryId));
         GitHubDeliveryStatus finalStatus =
-            status == GitHubDeliveryStatus.RETRYABLE
-                && delivery.getProcessingAttempt()
-                >= processingProperties.getMaxAttempts()
+            status == GitHubDeliveryStatus.RETRYABLE && isLastAttempt(delivery)
                 ? GitHubDeliveryStatus.DEAD
                 : status;
         LocalDateTime finishedAt = now();
@@ -81,6 +79,11 @@ public class GitHubDeliveryStateService {
                 processorId);
         }
         return updated == 1;
+    }
+
+    /** 这次处理是否已经用完自动重试次数：是的话，失败后不再是 RETRYABLE，而是 DEAD。 */
+    public boolean isLastAttempt(GitHubWebhookDeliveryEntity delivery) {
+        return delivery.getProcessingAttempt() >= processingProperties.getMaxAttempts();
     }
 
     @Transactional
