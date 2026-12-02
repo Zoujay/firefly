@@ -4,10 +4,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import firefly.dao.message.IInvalidKafkaMessageDao;
 import firefly.dao.message.IJobMessageDao;
 import firefly.dao.message.IPipelineMessageDao;
 import firefly.dao.message.IPluginMessageDao;
 import firefly.dao.message.IStageMessageDao;
+
+import lombok.extern.slf4j.Slf4j;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -21,11 +24,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+@Slf4j
 @Service
 public class KafkaMessageStore {
 
+    private static final int MAX_MESSAGE_KEY_LENGTH = 512;
+    private static final int MAX_REASON_LENGTH = 2048;
+
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private IInvalidKafkaMessageDao invalidKafkaMessageDao;
 
     @Autowired
     private IPipelineMessageDao pipelineMessageDao;
@@ -64,12 +74,22 @@ public class KafkaMessageStore {
     private KafkaMessageSaveResult saveMessages(
         List<ConsumerRecord<String, String>> messages, MessageInserter inserter) {
         if (messages.isEmpty()) {
-            return new KafkaMessageSaveResult(List.of(), 0);
+            return new KafkaMessageSaveResult(List.of(), 0, 0);
         }
 
         Map<String, ConsumerRecord<String, String>> uniqueMessages = new LinkedHashMap<>();
+        int invalidCount = 0;
         for (ConsumerRecord<String, String> message : messages) {
-            String messageUUID = extractMessageUUID(message);
+            String messageUUID;
+            try {
+                messageUUID = extractMessageUUID(message);
+            } catch (InvalidKafkaMessageException exception) {
+                // 这条消息重试多少次都不会变得合法。如果让它抛出去，整批的事务都会回滚，
+                // 同一批里的正常消息也无法归档，所以只跳过它自己，并留下记录。
+                recordInvalidMessage(message, exception);
+                invalidCount++;
+                continue;
+            }
             uniqueMessages.putIfAbsent(messageUUID, message);
         }
 
@@ -89,7 +109,30 @@ public class KafkaMessageStore {
             }
         }
 
-        return new KafkaMessageSaveResult(newMessages, messages.size() - newMessages.size());
+        return new KafkaMessageSaveResult(
+            newMessages, messages.size() - newMessages.size() - invalidCount, invalidCount);
+    }
+
+    /**
+     * 把无法归档的消息写入 invalid_kafka_message，与同一批的 Inbox 写入在同一个事务中提交。
+     * 同一个 Kafka 位置只记录一次，所以这一批被重新投递时不会产生重复记录。
+     */
+    private void recordInvalidMessage(
+        ConsumerRecord<String, String> message, InvalidKafkaMessageException exception) {
+        invalidKafkaMessageDao.insertIfAbsent(
+            message.topic(),
+            message.partition(),
+            message.offset(),
+            StringUtils.left(StringUtils.defaultString(message.key()), MAX_MESSAGE_KEY_LENGTH),
+            StringUtils.defaultString(message.value()),
+            StringUtils.left(exception.getReason(), MAX_REASON_LENGTH));
+        log.error(
+            "Skipped invalid Kafka message at {}-{}@{}: {}; it is recorded in"
+                + " invalid_kafka_message",
+            message.topic(),
+            message.partition(),
+            message.offset(),
+            exception.getReason());
     }
 
     String extractMessageUUID(ConsumerRecord<String, String> message) {
@@ -122,7 +165,7 @@ public class KafkaMessageStore {
         }
     }
 
-    private IllegalArgumentException invalidMessage(
+    private InvalidKafkaMessageException invalidMessage(
         ConsumerRecord<String, String> message, String reason, Exception cause) {
         String description =
             "Invalid Kafka business message at "
@@ -133,7 +176,7 @@ public class KafkaMessageStore {
                 + message.offset()
                 + ": "
                 + reason;
-        return new IllegalArgumentException(description, cause);
+        return new InvalidKafkaMessageException(description, reason, cause);
     }
 
     @FunctionalInterface
