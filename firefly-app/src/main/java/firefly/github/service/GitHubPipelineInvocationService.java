@@ -48,21 +48,10 @@ public class GitHubPipelineInvocationService {
             && deliveryPipeline.getStatus() == GitHubDeliveryPipelineStatus.SUCCESS) {
             return;
         }
-        LocalDateTime now = now();
-        if (deliveryPipeline == null) {
-            deliveryPipeline =
-                new GitHubDeliveryPipelineEntity()
-                    .setDeliveryId(event.deliveryId())
-                    .setPipelineId(pipeline.getId())
-                    .setProcessingAttempt(1)
-                    .setCreatedAt(now);
-        } else {
-            deliveryPipeline.setProcessingAttempt(deliveryPipeline.getProcessingAttempt() + 1);
-        }
-        deliveryPipeline
-            .setStatus(GitHubDeliveryPipelineStatus.PROCESSING)
-            .setLastError("")
-            .setUpdatedAt(now);
+        deliveryPipeline =
+            nextAttempt(deliveryPipeline, event.deliveryId(), pipeline.getId())
+                .setStatus(GitHubDeliveryPipelineStatus.PROCESSING)
+                .setLastError("");
         deliveryPipelineRepository.saveAndFlush(deliveryPipeline);
 
         PipelineBuildDto build =
@@ -103,6 +92,54 @@ public class GitHubPipelineInvocationService {
             .setStatus(GitHubDeliveryPipelineStatus.SUCCESS)
             .setUpdatedAt(now());
         deliveryPipelineRepository.save(deliveryPipeline);
+    }
+
+    /**
+     * 记录某条 Pipeline 的触发失败，status 是 RETRYABLE 或 DEAD。
+     *
+     * <p>invoke 失败时它的事务已经整体回滚，包括 Delivery-Pipeline 记录本身，
+     * 所以这里用新的事务单独保存失败状态、次数和错误摘要。
+     */
+    @Transactional
+    public void recordFailure(
+        String deliveryId, Long pipelineId, GitHubDeliveryPipelineStatus status, String error) {
+        GitHubDeliveryPipelineEntity deliveryPipeline =
+            deliveryPipelineRepository
+                .findByDeliveryIdAndPipelineId(deliveryId, pipelineId)
+                .orElse(null);
+        if (deliveryPipeline != null
+            && deliveryPipeline.getStatus() == GitHubDeliveryPipelineStatus.SUCCESS) {
+            // 已经成功创建过 Build 的记录不能被改回失败，否则重试时会再创建一个 Build。
+            return;
+        }
+        deliveryPipelineRepository.save(
+            nextAttempt(deliveryPipeline, deliveryId, pipelineId)
+                .setStatus(status)
+                .setLastError(truncate(error)));
+    }
+
+    /** 返回这条 Delivery-Pipeline 记录并把处理次数加一；existing 为 null 时新建，次数从 1 开始。 */
+    private GitHubDeliveryPipelineEntity nextAttempt(
+        GitHubDeliveryPipelineEntity existing, String deliveryId, Long pipelineId) {
+        LocalDateTime now = now();
+        if (existing == null) {
+            return new GitHubDeliveryPipelineEntity()
+                .setDeliveryId(deliveryId)
+                .setPipelineId(pipelineId)
+                .setProcessingAttempt(1)
+                .setCreatedAt(now)
+                .setUpdatedAt(now);
+        }
+        return existing
+            .setProcessingAttempt(existing.getProcessingAttempt() + 1)
+            .setUpdatedAt(now);
+    }
+
+    private String truncate(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= 2048 ? value : value.substring(0, 2048);
     }
 
     private LocalDateTime now() {
