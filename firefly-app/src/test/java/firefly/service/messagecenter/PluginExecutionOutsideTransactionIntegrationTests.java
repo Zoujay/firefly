@@ -25,9 +25,11 @@ import firefly.dao.jobbuild.IJobBuildDao;
 import firefly.dao.jobconfig.IJobConfigDao;
 import firefly.dao.outbox.IOutboxEventDao;
 import firefly.dao.pluginbuild.ITextPluginBuildDao;
+import firefly.dao.stagebuild.IStageBuildDao;
 import firefly.model.job.JobBuild;
 import firefly.model.job.JobModel;
 import firefly.model.plugin.TextPluginBuild;
+import firefly.model.stage.StageBuild;
 import firefly.service.outbox.OutboxPublisher;
 import firefly.service.pluginbuild.PluginExecution;
 import firefly.service.pluginbuild.impl.TextPluginRunner;
@@ -81,6 +83,9 @@ class PluginExecutionOutsideTransactionIntegrationTests {
     private IJobConfigDao jobConfigDao;
 
     @Autowired
+    private IStageBuildDao stageBuildDao;
+
+    @Autowired
     private IJobBuildDao jobBuildDao;
 
     @Autowired
@@ -116,6 +121,7 @@ class PluginExecutionOutsideTransactionIntegrationTests {
             }
             textPluginBuildDao.deleteById(fixture.pluginBuildID());
             jobBuildDao.deleteById(fixture.jobBuildID());
+            stageBuildDao.deleteById(fixture.stageBuildID());
             jobConfigDao.deleteById(fixture.jobConfigID());
         }
     }
@@ -280,12 +286,20 @@ class PluginExecutionOutsideTransactionIntegrationTests {
                     .setPluginType(PluginType.TEXT.name())
                     .setPluginID(0L)
                     .setPluginRaw("{}"));
+        // 启动 Job 前要先锁住它所在的 Stage 行，所以 Stage 必须存在并且正在运行。
+        StageBuild stageBuild =
+            stageBuildDao.saveAndFlush(
+                new StageBuild()
+                    .setPipelineBuildID(
+                        ThreadLocalRandom.current().nextLong(1_000_000L, Long.MAX_VALUE))
+                    .setStageID(jobConfig.getStageID())
+                    .setStageStatus(BuildStatus.RUNNING)
+                    .setExecutionAttempt(0));
         JobBuild jobBuild =
             jobBuildDao.saveAndFlush(
                 new JobBuild()
                     .setJobID(jobConfig.getId())
-                    .setStageBuildID(
-                        ThreadLocalRandom.current().nextLong(1_000_000L, Long.MAX_VALUE))
+                    .setStageBuildID(stageBuild.getId())
                     .setJobStatus(BuildStatus.PENDING)
                     .setExecutionAttempt(0));
         TextPluginBuild pluginBuild =
@@ -295,7 +309,9 @@ class PluginExecutionOutsideTransactionIntegrationTests {
                     .setJobBuildID(jobBuild.getId())
                     .setTextPluginStatus(BuildStatus.PENDING)
                     .setExecutionAttempt(0));
-        Fixture fixture = new Fixture(jobConfig.getId(), jobBuild.getId(), pluginBuild.getId());
+        Fixture fixture =
+            new Fixture(
+                jobConfig.getId(), stageBuild.getId(), jobBuild.getId(), pluginBuild.getId());
         fixtures.add(fixture);
         return fixture;
     }
@@ -323,7 +339,8 @@ class PluginExecutionOutsideTransactionIntegrationTests {
         return BusinessMessageUUID.plugin(PluginType.TEXT, fixture.pluginBuildID(), 0, status);
     }
 
-    private record Fixture(Long jobConfigID, Long jobBuildID, Long pluginBuildID) {
+    private record Fixture(
+        Long jobConfigID, Long stageBuildID, Long jobBuildID, Long pluginBuildID) {
 
     }
 

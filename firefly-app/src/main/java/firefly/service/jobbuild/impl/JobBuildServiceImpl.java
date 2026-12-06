@@ -17,10 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @Transactional
@@ -125,13 +127,16 @@ public class JobBuildServiceImpl implements IJobBuildService {
 
     /**
      * 在 Stage 行已被加锁之后执行加锁读。加锁读会绕过过期的 REPEATABLE READ 快照，
-     * 因此最后一个处理 Job 终态的事务能看到此前所有已提交的 Job 结果。
+     * 因此调用方能看到同一个 Stage 下此前所有已提交的 Job 状态。
      */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public List<JobBuildDto> getTailJobBuildsForUpdate(Long stageConfigID, Long stageBuildID) {
-        return getTailJobBuilds(
-            stageConfigID, jobBuildDao.getJobBuildsByStageBuildIDForUpdate(stageBuildID));
+    public List<JobBuildDto> getJobBuildsForUpdate(Long stageBuildID) {
+        List<JobBuildDto> jobBuildDtos = new ArrayList<>();
+        for (JobBuild jobBuild : jobBuildDao.getJobBuildsByStageBuildIDForUpdate(stageBuildID)) {
+            jobBuildDtos.add(assembleJobBuildDto(jobBuild));
+        }
+        return jobBuildDtos;
     }
 
     private List<JobBuildDto> getTailJobBuilds(Long stageConfigID, List<JobBuild> jobBuilds) {
@@ -174,6 +179,47 @@ public class JobBuildServiceImpl implements IJobBuildService {
             return BuildStatus.PENDING;
         }
         return BuildStatus.RUNNING;
+    }
+
+    /**
+     * Stage 只有在没有 Job 运行时才会结束，因此 Stage 一旦失败，它下面就不会再有 Job 在执行：
+     *
+     * <ul>
+     *   <li>还有 Job 在运行：没有结束，等它们有了结果再判断。
+     *   <li>没有 Job 在运行，并且有 Job 失败：FAILURE。失败之后不会再启动新的 Job，所以其余
+     *       Job Chain 中还没开始的 Job 会停在 PENDING，重试时再运行。
+     *   <li>没有失败，并且每条 Job Chain 的尾 Job 都成功：SUCCESS。
+     *   <li>其余情况：没有结束，还有 Job 等待启动。
+     * </ul>
+     */
+    @Override
+    public Optional<BuildStatus> calculateFinishedStageStatus(
+        Long stageConfigID, List<JobBuildDto> jobBuildDtos) {
+        boolean failed = false;
+        for (JobBuildDto jobBuildDto : jobBuildDtos) {
+            if (jobBuildDto.getStatus() == BuildStatus.RUNNING) {
+                return Optional.empty();
+            }
+            if (jobBuildDto.getStatus() == BuildStatus.FAILURE) {
+                failed = true;
+            }
+        }
+        if (failed) {
+            return Optional.of(BuildStatus.FAILURE);
+        }
+
+        Set<Long> tailJobConfigIDs = new HashSet<>();
+        for (JobRelationDto tailRelation :
+            jobRelationService.getAllTailJobRelationByStageID(stageConfigID)) {
+            tailJobConfigIDs.add(tailRelation.getJobID());
+        }
+        for (JobBuildDto jobBuildDto : jobBuildDtos) {
+            if (tailJobConfigIDs.contains(jobBuildDto.getJobConfigID())
+                && jobBuildDto.getStatus() != BuildStatus.SUCCESS) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(BuildStatus.SUCCESS);
     }
 
     private JobBuild assembleJobBuild(JobBuildDto jobBuildDto, BuildStatus status) {

@@ -67,7 +67,9 @@ Pipeline Build
 - Pipeline、Stage、Job 和 Plugin Build 都保存 `execution_attempt`。
 - 每条 Job Chain 只触发当前可运行的 Job，前一个 Job 成功后才触发下一个 Job。
 - Stage 只有在所有 Job Chain 的尾 Job 都为 `SUCCESS` 后才能成功。
-- 任意 Plugin 失败会使对应 Job 失败，并继续向上将 Stage 和 Pipeline 标记为失败。
+- 任意 Plugin 失败会使对应 Job 失败。之后同一个 Stage 不再启动新的 Job，其余 Job Chain 中还没开始的 Job 停在 `PENDING`。
+- Stage 要等已经在运行的 Job 全部结束后才变为 `FAILURE`，再向上将 Pipeline 标记为失败。因此 Stage 或 Pipeline 一旦是 `FAILURE`，它下面就没有 Job 还在执行。
+- 如果一个 Job 因为进程中断而停在 `RUNNING`，它所在的 Stage 不会结束，需要先[人工恢复](#inbox-人工恢复)对应的 Job 消息。
 - 当前内置的 `TEXT` Plugin 是用于验证执行链路的最小模拟插件。
 
 ### Kafka、虚拟线程与消息可靠性
@@ -150,6 +152,8 @@ PUBLISHING ──人工核对并重置──> FAILED ──人工发布──> P
 3. 保留已经成功的 Stage 和 Job，不修改它们的 `execution_attempt`。
 4. 将失败或未完成的节点重置为 `PENDING` 并写入新的执行轮次。
 5. 在同一个事务中写入第一个待执行 Stage 的 Outbox 事件，提交后恢复消息链路。
+
+Pipeline 变为 `FAILURE` 时已经没有 Job 在运行，所以重试不会把正在执行的 Job 再启动一遍。一个 Job 失败后，如果同一个 Stage 里还有 Job 在运行，Pipeline 仍是 `RUNNING`，这时重试返回 `409`，等它们结束后再重试。
 
 旧轮次的迟到消息因为 `executionAttempt` 不匹配，不能修改新轮次状态。
 
@@ -616,7 +620,9 @@ Pipeline Build
 - Pipeline, Stage, Job, and Plugin Builds all store `execution_attempt`.
 - A Job Chain starts only its currently runnable Job; the next Job starts after its predecessor succeeds.
 - A Stage succeeds only after every Job Chain tail has reached `SUCCESS`.
-- A Plugin failure fails its Job and propagates failure to the Stage and Pipeline.
+- A Plugin failure fails its Job. After that the Stage starts no further Jobs; Jobs that have not started in the other Job Chains stay `PENDING`.
+- The Stage becomes `FAILURE` only after every Job that is already running has finished, and then fails the Pipeline. So once a Stage or Pipeline is `FAILURE`, none of its Jobs is still executing.
+- If a Job is stuck in `RUNNING` because the process was interrupted, its Stage does not finish until the Job message is [recovered manually](#manual-inbox-recovery).
 - The built-in `TEXT` Plugin is a minimal mock used to exercise the complete execution path.
 
 ### Kafka, virtual threads, and reliable messaging
@@ -699,6 +705,8 @@ PUBLISHING ──operator reset after verification──> FAILED ──manual pu
 3. Preserve successful Stages and Jobs without changing their `execution_attempt`.
 4. Reset failed or unfinished nodes to `PENDING` with the new attempt number.
 5. Insert the first runnable Stage event into the Outbox in the same transaction and resume after commit.
+
+No Job is running by the time a Pipeline becomes `FAILURE`, so a retry never starts a Job that is still executing. After a Job fails, the Pipeline stays `RUNNING` while other Jobs of the same Stage are running; a retry in that window returns `409`, so retry once they have finished.
 
 Late messages from an older attempt cannot change the new attempt because their `executionAttempt` no longer matches.
 

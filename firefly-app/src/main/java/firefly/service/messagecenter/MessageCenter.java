@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -200,8 +201,14 @@ public class MessageCenter {
      * <p>如果之前处理这条消息时已提交了 RUNNING 状态，却始终没有记录 Plugin 结果（进程崩溃，或记录
      * 结果时出错），那么在本次执行尝试下，该 Job 已经是 RUNNING。这种情况会接着处理，Plugin 重新
      * 运行一次；其他任何状态都视为错误。
+     *
+     * <p>如果 Stage 已经失败，或者 Stage 里已经有 Job 失败，这个 Job 不会启动，返回空：它保持
+     * PENDING，等 Pipeline 重试时再运行。启动 Job 和处理 Job 终态结果（{@link #onJobMessage}）
+     * 用同一把 Stage 行锁串行化，所以判断 Stage 是否结束时，不会漏掉一个正要启动的 Job。
+     *
+     * @return 待执行的 Plugin 运行；Job 没有启动时返回空。
      */
-    public PluginExecution startJob(TriggerJobMessage jobMessage) {
+    public Optional<PluginExecution> startJob(TriggerJobMessage jobMessage) {
         Long jobBuildID = jobMessage.getJobBuildID();
         Integer executionAttempt = jobMessage.getExecutionAttempt();
         if (jobMessage.getBuildStatus() != BuildStatus.RUNNING) {
@@ -212,6 +219,24 @@ public class MessageCenter {
                     + jobMessage.getBuildStatus());
         }
         JobBuildDto jobBuildDto = jobBuildService.getJobBuildByID(jobBuildID);
+        if (jobBuildDto == null) {
+            throw new IllegalStateException("Job build not found: jobBuildID=" + jobBuildID);
+        }
+        Long stageBuildID = jobBuildDto.getStageBuildID();
+        StageBuildDto stageBuildDto =
+            stageBuildService.lockStageBuild(stageBuildID, executionAttempt);
+        // 已经在运行的 Job（上一次处理被中断）必须跑完并上报结果，Stage 才能结束，所以不受
+        // 下面这条限制。
+        if (!isInterruptedRun(jobBuildDto, executionAttempt)
+            && (stageBuildDto.getStatus() == BuildStatus.FAILURE
+            || hasFailedJob(jobBuildService.getJobBuildsForUpdate(stageBuildID)))) {
+            log.info(
+                "Job build {} is not started because stage build {} has a failed job; it stays"
+                    + " PENDING until the pipeline build is retried",
+                jobBuildID,
+                stageBuildID);
+            return Optional.empty();
+        }
         Boolean started =
             jobBuildService.updateJobBuildStatus(jobBuildID, BuildStatus.RUNNING, executionAttempt);
         if (!Boolean.TRUE.equals(started)) {
@@ -236,7 +261,8 @@ public class MessageCenter {
             throw new IllegalStateException("Plugin build not found for jobBuildID=" + jobBuildID);
         }
         pluginBuildService.startPluginBuild(pluginBuildID, executionAttempt);
-        return new PluginExecution(pluginType, pluginBuildID, jobBuildID, executionAttempt);
+        return Optional.of(
+            new PluginExecution(pluginType, pluginBuildID, jobBuildID, executionAttempt));
     }
 
     /**
@@ -275,7 +301,7 @@ public class MessageCenter {
         Long stageBuildID = jobBuildDto.getStageBuildID();
         // 同一个 Stage 下的所有 Job 终态结果，必须逐个更新并重新判断
         // Stage 是否完成。这把锁由外层的消息事务持有，直到该事务的
-        // Outbox 写入提交为止。
+        // Outbox 写入提交为止。启动 Job 时（startJob）也要先拿这把锁。
         StageBuildDto stageBuildDto =
             stageBuildService.lockStageBuild(stageBuildID, executionAttempt);
         Boolean result =
@@ -287,19 +313,13 @@ public class MessageCenter {
                     + ", status="
                     + buildStatus);
         }
-        TriggerStageMessage triggerStageMessage =
-            this.assembleTriggerStageByJobMessage(
-                stageBuildID, BuildStatus.RUNNING, executionAttempt);
-        if (buildStatus == BuildStatus.SUCCESS) {
-            // todo 检查 Stage 状态
-            if (stageBuildDto.getStatus() == BuildStatus.FAILURE) {
-                return false;
-            }
-            Long stageConfigID = stageBuildDto.getStageConfigID();
-            StageConfigDto stageConfigDto = stageConfigService.getStageConfigByID(stageConfigID);
+        Long stageConfigID = stageBuildDto.getStageConfigID();
+        // 加锁读：Stage 行锁住之后，这里能看到同一个 Stage 下其他 Job 已经提交的最新状态。
+        List<JobBuildDto> jobBuilds = jobBuildService.getJobBuildsForUpdate(stageBuildID);
+        if (!hasFailedJob(jobBuilds)) {
+            // 这个 Job 成功了，Stage 里也没有失败的 Job：继续这条 Job Chain。
             JobBuildDto nextJobBuildDto =
-                findNextRunnableJob(
-                    stageConfigDto.getId(), stageBuildID, jobBuildDto.getJobConfigID());
+                findNextRunnableJob(stageConfigID, stageBuildID, jobBuildDto.getJobConfigID());
             if (nextJobBuildDto != null) {
                 TriggerJobMessage triggerJobMessage = new TriggerJobMessage();
                 Long nextJobBuildID = nextJobBuildDto.getJobBuildID();
@@ -312,48 +332,46 @@ public class MessageCenter {
                 triggerJobMessage.setExecutionAttempt(nextJobBuildDto.getExecutionAttempt());
                 triggerJobMessage.setBuildStatus(BuildStatus.RUNNING);
                 send(KafkaConfiguration.JOB_TOPIC, triggerJobMessage);
-            } else {
-                List<JobBuildDto> tailJobs =
-                    jobBuildService.getTailJobBuildsForUpdate(stageConfigID, stageBuildID);
-                BuildStatus status = jobBuildService.calculateStageStatus(tailJobs);
-                if (!isTerminalStatus(status)) {
-                    return true;
-                }
-                Boolean transitioned =
-                    stageBuildService.transitionStageBuildStatus(
-                        stageBuildID, BuildStatus.RUNNING, status, executionAttempt);
-                if (!Boolean.TRUE.equals(transitioned)) {
-                    log.debug(
-                        "Stage {} terminal transition has already been handled, target={}",
-                        stageBuildID,
-                        status);
-                    return true;
-                }
-                triggerStageMessage.setBuildStatus(status);
-                triggerStageMessage.setMessageUUID(
-                    BusinessMessageUUID.stage(stageBuildID, executionAttempt, status));
-                send(KafkaConfiguration.STAGE_TOPIC, triggerStageMessage);
+                return true;
             }
-            return true;
         }
 
-        // FAILURE
-        Boolean transitioned =
-            stageBuildService.transitionStageBuildStatus(
-                stageBuildID, BuildStatus.RUNNING, BuildStatus.FAILURE, executionAttempt);
-        if (!Boolean.TRUE.equals(transitioned)) {
-            log.debug("Stage {} failure transition has already been handled", stageBuildID);
+        // 走到这里，这条 Job Chain 已经停下：要么跑完了，要么 Stage 里有 Job 失败，不再启动后面的
+        // Job。Stage 是否结束要看其他 Job Chain：只要还有 Job 在运行，就等它们有了结果再判断，
+        // 这样 Stage 一旦失败，它下面就没有 Job 还在执行。
+        Optional<BuildStatus> finishedStatus =
+            jobBuildService.calculateFinishedStageStatus(stageConfigID, jobBuilds);
+        if (finishedStatus.isEmpty()) {
             return true;
         }
-        triggerStageMessage.setBuildStatus(BuildStatus.FAILURE);
-        triggerStageMessage.setMessageUUID(
-            BusinessMessageUUID.stage(stageBuildID, executionAttempt, BuildStatus.FAILURE));
-        send(KafkaConfiguration.STAGE_TOPIC, triggerStageMessage);
+        BuildStatus stageStatus = finishedStatus.get();
+        Boolean transitioned =
+            stageBuildService.transitionStageBuildStatus(
+                stageBuildID, BuildStatus.RUNNING, stageStatus, executionAttempt);
+        if (!Boolean.TRUE.equals(transitioned)) {
+            log.debug(
+                "Stage {} terminal transition has already been handled, target={}",
+                stageBuildID,
+                stageStatus);
+            return true;
+        }
+        send(
+            KafkaConfiguration.STAGE_TOPIC,
+            assembleTriggerStageByJobMessage(stageBuildID, stageStatus, executionAttempt));
         return true;
     }
 
     private boolean isTerminalStatus(BuildStatus status) {
         return status == BuildStatus.SUCCESS || status == BuildStatus.FAILURE;
+    }
+
+    private static boolean hasFailedJob(List<JobBuildDto> jobBuilds) {
+        for (JobBuildDto jobBuild : jobBuilds) {
+            if (jobBuild.getStatus() == BuildStatus.FAILURE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isInterruptedRun(JobBuildDto jobBuildDto, Integer executionAttempt) {
