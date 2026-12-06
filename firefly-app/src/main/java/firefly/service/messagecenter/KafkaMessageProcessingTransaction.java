@@ -122,7 +122,7 @@ public class KafkaMessageProcessingTransaction {
                     objectMapper.readValue(payload, TriggerJobMessage.class);
                 if (jobMessage.getBuildStatus() != BuildStatus.SUCCESS
                     && jobMessage.getBuildStatus() != BuildStatus.FAILURE) {
-                    return Optional.of(messageCenter.startJob(jobMessage));
+                    return messageCenter.startJob(jobMessage);
                 }
                 messageCenter.onJobMessage(jobMessage);
             }

@@ -31,6 +31,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -92,7 +93,7 @@ class MessageFlowIntegrationTests {
         // Job RUNNING 消息会启动一个 Plugin。真实的 PluginExecutor 在启动事务提交后运行
         // 模拟的 TEXT runner，结果再交回 MessageCenter。
         PluginExecution pluginExecution = new PluginExecution(PluginType.TEXT, 40L, 30L, 0);
-        when(messageCenter.startJob(jobMessage)).thenReturn(pluginExecution);
+        when(messageCenter.startJob(jobMessage)).thenReturn(Optional.of(pluginExecution));
 
         kafkaTemplate
             .send(PIPELINE_TOPIC, pipelineMessage.getMessageUUID(), pipelineMessage)
