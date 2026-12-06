@@ -2,9 +2,9 @@
 
 [简体中文](#简体中文) · [English](#english)
 
-Firefly 是一个基于 Spring Boot、Kafka 和 MySQL 的流水线编排服务，提供顺序 Stage、串行或并行 Job Chain、插件执行、失败重试以及 Inbox/Outbox 消息可靠性能力。
+Firefly 是一个基于 Spring Boot、Kafka 和 MySQL 的流水线编排服务，提供顺序 Stage、串行或并行 Job Chain、插件执行、失败重试、GitHub 事件触发以及 Inbox/Outbox 消息可靠性能力。
 
-Firefly is a pipeline orchestration service built with Spring Boot, Kafka, and MySQL. It supports ordered Stages, serial or parallel Job Chains, plugin execution, failed-build retry, and reliable messaging through Inbox and Outbox patterns.
+Firefly is a pipeline orchestration service built with Spring Boot, Kafka, and MySQL. It supports ordered Stages, serial or parallel Job Chains, plugin execution, failed-build retry, GitHub event triggers, and reliable messaging through Inbox and Outbox patterns.
 
 ## 简体中文
 
@@ -24,20 +24,24 @@ Firefly 将流水线定义和执行记录分离：Pipeline、Stage、Job 与 Plu
 - 使用 Outbox 将业务状态修改和下游 Kafka 事件写入同一个 MySQL 事务。
 - 在原 Pipeline Build 上重试失败执行，跳过已经成功的 Stage 和 Job。
 - 通过 GitHub OAuth App 建立单用户 Connection，自动或手动注册每仓库独占 Webhook，并按事件、PR action 和分支规则一次触发多条 Pipeline。
-- 通过管理 API 人工恢复 Inbox 和 Outbox 异常，不扫描或轮询数据库。
+- 通过管理 API 人工恢复 Inbox 和 Outbox 异常，不扫描或轮询这两类数据。
 
-### Maven 模块
+### 仓库结构
 
 ```text
 firefly/
 ├── pom.xml                         # Maven 父工程和 Reactor 聚合入口
+├── .env.example                    # 本地环境变量模板
+├── config/                         # IntelliJ 代码风格配置
+├── docs/                           # 技术设计文档
 ├── firefly-app/
 │   ├── pom.xml                     # Spring Boot 可执行应用
 │   └── src/
 │       ├── main/java/firefly/      # Controller、Service、Repository、Entity 与 DTO
 │       ├── main/resources/
 │       │   ├── application.yaml    # 应用配置
-│       │   └── v1.sql              # 新环境完整数据库结构
+│       │   ├── v1.sql              # 新环境完整数据库结构
+│       │   └── v2_*.sql、v3_*.sql  # 已有环境的升级脚本
 │       └── test/                   # 单元测试和集成测试
 └── firefly-github/
     ├── pom.xml                     # GitHub 协议模块
@@ -84,7 +88,8 @@ flowchart LR
 
 | 项目 | 当前值 |
 | --- | --- |
-| Topic | `pipeline_message`、`stage_message`、`job_message`、`plugin_message` |
+| 构建 Topic | `pipeline_message`、`stage_message`、`job_message`、`plugin_message` |
+| GitHub Topic | `github_webhook_message` |
 | Consumer Group | `firefly` |
 | Listener 模式 | 批量消费 |
 | 单次最大记录数 | `200` |
@@ -93,7 +98,9 @@ flowchart LR
 | 业务处理并发上限 | 每个应用实例共享 `24` 个许可 |
 | 执行线程 | Java 25 虚拟线程，每条新消息一个任务 |
 
-四个 Listener 共用同一个 `Semaphore(24)`，因此单个应用实例同时最多执行 24 条 Kafka 业务消息，而不是每个 Topic 各 24 条。批次先整体写入对应 Inbox 表并 ACK，随后才提交虚拟线程任务；业务失败不会依赖 Kafka 重投，而是保存在数据库中等待人工恢复。
+四个构建 Listener 共用同一个 `Semaphore(24)`，因此单个应用实例同时最多执行 24 条 Kafka 业务消息，而不是每个 Topic 各 24 条。批次先整体写入对应 Inbox 表并 ACK，随后才提交虚拟线程任务；业务失败不会依赖 Kafka 重投，而是保存在数据库中等待人工恢复。
+
+`github_webhook_message` 由单独的 Listener 逐条处理，不占用这 24 个许可，也不经过 Inbox 表：它的幂等和重试由 `github_webhook_delivery` 表负责，见 [GitHub 触发](#github-触发)。
 
 #### Inbox
 
@@ -136,7 +143,7 @@ PUBLISHING ──人工核对并重置──> FAILED ──人工发布──> P
 
 ### 失败 Pipeline 重试
 
-`POST /pipeline-builds/{pipelineBuildID}/retry` 只接受状态为 `FAILURE` 的 Pipeline Build：
+`POST /pipeline-builds/{pipelineBuildID}/retry` 只接受状态为 `FAILURE` 的 Pipeline Build，其他状态返回 `409`：
 
 1. 使用条件更新将 Pipeline 从 `FAILURE` 改为 `RUNNING`，同时递增 `execution_attempt`。
 2. 继续使用原 Pipeline、Stage、Job 和 Plugin Build 记录，不生成新的 Pipeline Build。
@@ -145,6 +152,53 @@ PUBLISHING ──人工核对并重置──> FAILED ──人工发布──> P
 5. 在同一个事务中写入第一个待执行 Stage 的 Outbox 事件，提交后恢复消息链路。
 
 旧轮次的迟到消息因为 `executionAttempt` 不匹配，不能修改新轮次状态。
+
+### GitHub 触发
+
+Firefly 通过一个 GitHub OAuth App 接入 GitHub。一个 Repository 只有一个 Subscription/Webhook，多条 Pipeline 通过各自的 `github_trigger_config` 共享该订阅，并使用 Pipeline 自身的 `branchPattern` 与 `triggerMatch` 过滤。接口列表见 [GitHub OAuth 与 Webhook](#github-oauth-与-webhook)。
+
+#### 接入步骤
+
+1. 在[配置](#配置)中填写 `GITHUB_*` 环境变量，并把 OAuth App 的 Callback URL 设置为 `GITHUB_REDIRECT_URI`。
+2. 在浏览器中访问 `GET /api/github/oauth/authorize` 完成授权。回调成功后返回 Connection 及其 `connectionId`；OAuth Token 加密后保存。
+3. 调用 `GET /api/github/connections/{id}/repositories` 查看可以订阅的仓库。
+4. 调用 `PUT /api/github/connections/{id}/repositories/{owner}/{repo}/subscription` 订阅仓库。新订阅的状态是 `PROVISIONING`，收到并校验 GitHub 的 ping 事件后变为 `ACTIVE`。
+5. 创建 `triggerOrigin` 为 `GITHUB`、`triggerModel` 为 `AUTOMATIC` 的 Pipeline，在 `originInfo.subscriptionId` 中填写订阅 ID。订阅必须是 `ACTIVE`。
+6. 此后该仓库的 `push` 和 `pull_request` 事件会触发所有匹配的 Pipeline。
+
+`AUTO` 模式使用 OAuth Token 创建、更新、ping 和删除 GitHub Repository Webhook；`MANUAL` 模式只在首次创建时返回一次 Secret，由管理员在 GitHub 设置中注册。
+
+#### 匹配规则
+
+| 项目 | 规则 |
+| --- | --- |
+| 事件 | `originInfo.events`，可选 `push` 和 `pull_request`，默认两者都监听 |
+| PR action | `originInfo.pullRequestActions`，默认 `opened`、`reopened`、`synchronize`、`ready_for_review` |
+| 匹配的分支 | `push` 使用被推送的分支名（不含 `refs/heads/`），`pull_request` 使用目标分支；Tag 推送不触发任何 Pipeline |
+| `triggerMatch` | `ACCURATE` 要求分支名与 `branchPattern` 完全相同，`PREFIX` 要求以 `branchPattern` 开头 |
+| 删除分支的 push | `originInfo.ignoreDeletePush` 默认为 `true`，即忽略 |
+
+#### Delivery 处理与重试
+
+- Webhook 入口使用每个仓库独立的 Secret 校验 `X-Hub-Signature-256`，请求体超过 2 MiB 时返回 `413`。同一个 Delivery ID 只入库一次，重复投递不会再次触发 Pipeline。
+- Delivery 入库后通过 Outbox 发布到 `github_webhook_message`，再异步处理。
+
+```text
+RECEIVED ──领取──> PROCESSING ──全部触发成功──> SUCCESS
+                        ├──没有匹配的 Pipeline──> IGNORED
+                        └──有 Pipeline 触发失败──> RETRYABLE ──次数用完──> DEAD
+```
+
+- 定时任务默认每 60 秒执行一次：回收处理超过 5 分钟的 Delivery，并重试到期的 `RETRYABLE`。失败后默认等待 30 秒再重试，最多处理 5 次，之后变为 `DEAD`。这几个值都可以通过[配置](#配置)调整。
+- `POST /api/github/deliveries/{deliveryId}/retry` 可以人工重试 `RETRYABLE` 或 `DEAD` 的 Delivery。
+- 一个 Delivery 命中多条 Pipeline 时逐条触发，每条在自己的事务里创建 Build：其中一条失败不影响其余，失败的那条会在 `github_delivery_pipeline` 里记为 `RETRYABLE`（自动重试次数用完时为 `DEAD`）并保存错误摘要。只要有一条失败，Delivery 就会被标记为 `RETRYABLE` 并重试；重试只补上尚未成功的 Pipeline，已经成功的不会再创建 Build。
+- 单条 Pipeline 的触发状态目前只能在 `github_delivery_pipeline` 表里查看；查询 Delivery 的接口只返回汇总后的状态和错误信息。
+
+#### 删除订阅与重新订阅
+
+删除订阅或断开 Connection 会禁用相关 Pipeline 的触发配置。之后可以用同一个 `PUT` 接口重新订阅该仓库：`DELETED` 或 `ORPHANED` 的订阅会复用原记录重建（可更换注册模式），并生成新的 Secret，`MANUAL` 模式会再返回一次。删除尚未完成（`DELETING`）时重新订阅返回 `409`，需先重试删除；GitHub 上 Hook 已不存在时删除视为成功。重新订阅不会自动恢复触发配置，需要对每条 Pipeline 调用 `POST /api/github/pipelines/{pipelineId}/trigger/enable`；订阅必须先回到 `ACTIVE`。
+
+`MANUAL` 模式下由管理员注册的 Webhook 不会被 Firefly 删除：删除已经绑定了 Hook 的 `MANUAL` 订阅时，触发配置会被禁用，订阅变为 `ORPHANED`，接口返回 `409`，提示管理员到 GitHub 上手动删除该 Hook。
 
 ### 技术栈
 
@@ -198,12 +252,20 @@ docker run -d \
   mysql:8.4
 ```
 
-`v1.sql` 是新环境的完整建表脚本，只会在空数据卷第一次初始化时自动执行。已有环境升级时，需要手动执行一次同目录下的 `v3_invalid_kafka_message.sql`，新增 `invalid_kafka_message` 表。
-
 ```bash
 docker exec firefly-mysql sh -c \
   'mysqladmin ping -u"$MYSQL_USER" --password="$MYSQL_PASSWORD"'
 ```
+
+数据库脚本都在 `firefly-app/src/main/resources/` 下：
+
+| 脚本 | 用途 |
+| --- | --- |
+| `v1.sql` | 新环境的完整建表脚本，只会在空数据卷第一次初始化时自动执行 |
+| `v2_github_oauth.sql` | 升级没有 GitHub 集成的旧环境：新增 `branch_pattern` 列，并新增或扩展 GitHub 相关的表 |
+| `v3_invalid_kafka_message.sql` | 升级已有环境：新增 `invalid_kafka_message` 表 |
+
+新环境只需要 `v1.sql`。已有环境按版本号顺序手动执行尚未执行过的升级脚本，每个脚本只执行一次；脚本只进不退。
 
 #### 4. 启动 Kafka
 
@@ -241,6 +303,8 @@ for topic in pipeline_message stage_message job_message plugin_message github_we
 done
 ```
 
+> 这个 Kafka 容器没有挂载数据卷，删除后重新创建时 offset 会从 0 开始。Inbox 按 `(topic, kafka_partition, kafka_offset)` 去重，如果此时 MySQL 里还保留着旧数据，落在旧位置上的新消息会被当作重复消息忽略。本地重建 Kafka 容器时，请连同 `firefly-mysql-data` 数据卷一起重建。
+
 #### 5. 构建与运行
 
 从仓库根目录执行完整构建：
@@ -263,9 +327,11 @@ mvn clean package -DskipTests
 java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 ```
 
-默认服务地址为 `http://localhost:9999`。Spring Boot Maven 插件将运行目录固定为仓库根目录，因此应用可以读取根目录的 `.env`。
+默认服务地址为 `http://localhost:9999`。Spring Boot Maven 插件将运行目录固定为仓库根目录，因此应用可以读取根目录的 `.env`。服务启动后，可以按 [HTTP API](#http-api) 中的示例创建并触发第一条 Pipeline。
 
 ### 配置
+
+应用启动时会读取运行目录下的 `.env`，也可以直接使用同名的环境变量。
 
 | 环境变量 | 默认值 | 必填 | 用途 |
 | --- | --- | --- | --- |
@@ -277,19 +343,32 @@ java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | 否 | Kafka Broker 地址 |
 | `SERVER_PORT` | `9999` | 否 | HTTP 端口 |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | 无 | 使用 GitHub 时 | OAuth App 凭据 |
-| `GITHUB_REDIRECT_URI` | 无 | 使用 GitHub 时 | OAuth Callback URL |
-| `GITHUB_WEBHOOK_CALLBACK_URL` | 无 | 使用 GitHub 时 | 所有仓库共用的 HTTPS Webhook URL |
-| `GITHUB_ENCRYPTION_KEY` | 无 | 使用 GitHub 时 | Base64 编码的 32 字节 Token/Secret 加密密钥 |
+| `GITHUB_REDIRECT_URI` | 无 | 使用 GitHub 时 | OAuth Callback URL，路径为 `/api/github/oauth/callback` |
+| `GITHUB_WEBHOOK_CALLBACK_URL` | 无 | 使用 GitHub 时 | 所有仓库共用的 HTTPS Webhook URL，路径为 `/api/github/webhooks` |
+| `GITHUB_ENCRYPTION_KEY` | 无 | 使用 GitHub 时 | Base64 编码的 32 字节 Token/Secret 加密密钥，可用 `openssl rand -base64 32` 生成 |
+| `GITHUB_ENCRYPTION_KEY_VERSION` | `v1` | 否 | 加密密钥的版本标识 |
+| `GITHUB_SCOPES` | `admin:repo_hook` | 否 | OAuth 授权范围 |
+| `GITHUB_OAUTH_STATE_TTL` | `10m` | 否 | OAuth state 的有效期 |
+| `GITHUB_OAUTH_BASE_URL` | `https://github.com` | 否 | OAuth 授权地址 |
+| `GITHUB_API_BASE_URL` | `https://api.github.com` | 否 | GitHub REST API 地址 |
+| `GITHUB_API_VERSION` | `2026-03-10` | 否 | GitHub REST API 版本 |
+| `GITHUB_USER_AGENT` | `firefly` | 否 | 调用 GitHub 时使用的 User-Agent |
+| `GITHUB_PROCESSING_LEASE_TIMEOUT` | `5m` | 否 | Delivery 处理超过这个时间后被回收 |
+| `GITHUB_PROCESSING_RETRY_DELAY` | `30s` | 否 | Delivery 失败后到下次重试的等待时间 |
+| `GITHUB_PROCESSING_MAX_ATTEMPTS` | `5` | 否 | Delivery 自动处理的最多次数 |
+| `GITHUB_PROCESSING_RECOVERY_INTERVAL` | `60s` | 否 | 回收与重试任务的执行间隔 |
 
 其他关键默认值：
 
 - JPA：`ddl-auto: none`、`open-in-view: false`。
-- Kafka Consumer：关闭自动提交，`auto-offset-reset: earliest`，`max-poll-records: 200`。
+- Kafka Consumer：关闭自动提交，`auto-offset-reset: earliest`，`max-poll-records: 200`，`max.poll.interval.ms: 600000`。
 - Kafka Listener：批量模式、手动立即 ACK、`concurrency: 1`。
 - Kafka Producer：`acks: all`、启用幂等生产、最多 5 个未确认请求。
 - HikariCP：最小空闲连接 2，最大连接数 30。
 
 ### HTTP API
+
+Firefly 没有内置的认证和鉴权。只有 `/api/github/webhooks` 需要对 GitHub 公网开放；其余接口，包括 `/admin/**` 和 GitHub 管理接口，都应由反向代理或部署层的管理员认证保护。
 
 #### Pipeline
 
@@ -300,7 +379,16 @@ java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 | `POST` | `/manual_trigger/pipeline` | 创建并触发 Pipeline Build，返回 Build ID |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | 在原记录上重试失败的 Pipeline Build |
 
-UUID 字段必须是 64 个字符，Pipeline、Stage 和 Job 名称必须是 10–64 个字符。`stageConfigs` 至少要有一个 Stage，每个 Stage 至少要有一个 Job：`jobConfigs` 和其中的每条 Job Chain 都不能为空，否则返回 `400`。`branchPattern` 只有 GitHub 自动触发的 Pipeline（`triggerOrigin` 为 `GITHUB` 且 `triggerModel` 为 `AUTOMATIC`）必须填写，其余 Pipeline 可以省略。以下请求创建一个包含单 Stage、单 Job Chain 和 `TEXT` Plugin 的配置：
+创建请求的规则：
+
+- `uuid` 使用 64 个字符，`name` 使用 10–64 个字符。Pipeline 和 Stage 的这两个字段不符合要求时返回 `400`；Job 的 `uuid` 和 `name` 目前不做校验，需要调用方自行保证。
+- `stageConfigs` 至少要有一个 Stage，每个 Stage 至少要有一个 Job：`jobConfigs` 和其中的每条 Job Chain 都不能为空，否则返回 `400`。
+- `jobConfigs` 是二维数组：外层的每个元素是一条 Job Chain，链内的 Job 按顺序串行执行，不同的链并行。
+- `triggerModel` 可选 `MANUAL` 和 `AUTOMATIC`，`triggerMatch` 可选 `ACCURATE` 和 `PREFIX`，`triggerOrigin` 可选 `VOLCANO` 和 `GITHUB`。
+- `branchPattern` 只有 GitHub 自动触发的 Pipeline（`triggerOrigin` 为 `GITHUB` 且 `triggerModel` 为 `AUTOMATIC`）必须填写，其余 Pipeline 可以省略。
+- `pluginType` 目前只有 `TEXT`，它的 `pluginRaw.text` 最长 64 个字符。
+
+以下请求创建一个包含单 Stage、单 Job Chain 和 `TEXT` Plugin 的配置：
 
 ```bash
 curl -X POST http://localhost:9999/create/pipeline \
@@ -348,9 +436,13 @@ curl -X POST http://localhost:9999/manual_trigger/pipeline \
   }'
 ```
 
-#### GitHub OAuth 与 Webhook
+如果 Build 以 `FAILURE` 结束，可以在原记录上重试，返回 Build ID 和新的 `executionAttempt`：
 
-GitHub 管理 API 应由反向代理或部署层管理员认证保护；只有共享的 Webhook 接口对 GitHub 公网开放。数据库逻辑关联由应用维护，GitHub 表不使用外键，数据访问不执行 SQL JOIN。
+```bash
+curl -X POST http://localhost:9999/pipeline-builds/1/retry
+```
+
+#### GitHub OAuth 与 Webhook
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -364,11 +456,47 @@ GitHub 管理 API 应由反向代理或部署层管理员认证保护；只有�
 | `GET` / `POST` | `/api/github/deliveries/{deliveryId}`、`.../retry` | 查询或重试 Delivery |
 | `POST` | `/api/github/pipelines/{pipelineId}/trigger/enable` | 显式重新启用 Pipeline 的 GitHub 触发 |
 
-`AUTO` 模式使用 OAuth Token 创建、更新、ping 和删除 GitHub Repository Webhook；`MANUAL` 模式只在首次创建时返回一次 Secret，由管理员在 GitHub 设置中注册。一个 Repository 只有一个 Subscription/Webhook，多条 Pipeline 通过各自的 `github_trigger_config` 共享该订阅，并使用 Pipeline 自身的 `branchPattern` 与 `triggerMatch` 过滤。
+数据库逻辑关联由应用维护，GitHub 表不使用外键，数据访问不执行 SQL JOIN。
 
-一个 Delivery 命中多条 Pipeline 时逐条触发，每条在自己的事务里创建 Build：其中一条失败不影响其余，失败的那条会在 `github_delivery_pipeline` 里记为 `RETRYABLE`（自动重试次数用完时为 `DEAD`）并保存错误摘要。只要有一条失败，Delivery 就会被标记为 `RETRYABLE` 并重试；重试只补上尚未成功的 Pipeline，已经成功的不会再创建 Build。
+订阅仓库；`events` 可以省略，默认同时监听 `push` 和 `pull_request`：
 
-删除订阅或断开 Connection 会禁用相关 Pipeline 的触发配置。之后可以用同一个 `PUT` 接口重新订阅该仓库：`DELETED` 或 `ORPHANED` 的订阅会复用原记录重建（可更换注册模式），并生成新的 Secret，`MANUAL` 模式会再返回一次。删除尚未完成（`DELETING`）时重新订阅返回 `409`，需先重试删除；GitHub 上 Hook 已不存在时删除视为成功。重新订阅不会自动恢复触发配置，需要对每条 Pipeline 调用上表的启用接口；订阅必须先回到 `ACTIVE`。
+```bash
+curl -X PUT \
+  'http://localhost:9999/api/github/connections/{connectionId}/repositories/{owner}/{repo}/subscription' \
+  -H 'Content-Type: application/json' \
+  -d '{"registrationMode": "AUTO", "events": ["push", "pull_request"]}'
+```
+
+订阅变为 `ACTIVE` 后，创建由该仓库 `main` 分支触发的 Pipeline；`originInfo` 中除 `subscriptionId` 外的字段都可以省略，默认值见[匹配规则](#匹配规则)：
+
+```bash
+curl -X POST http://localhost:9999/create/pipeline \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "uuid": "5555555555555555555555555555555555555555555555555555555555555555",
+    "name": "github-pipeline",
+    "triggerModel": "AUTOMATIC",
+    "triggerMatch": "ACCURATE",
+    "triggerOrigin": "GITHUB",
+    "branchPattern": "main",
+    "originInfo": {
+      "subscriptionId": "{subscriptionId}",
+      "events": ["push", "pull_request"],
+      "pullRequestActions": ["opened", "reopened", "synchronize", "ready_for_review"],
+      "ignoreDeletePush": true
+    },
+    "stageConfigs": [{
+      "uuid": "6666666666666666666666666666666666666666666666666666666666666666",
+      "name": "github-stage-one",
+      "jobConfigs": [[{
+        "uuid": "7777777777777777777777777777777777777777777777777777777777777777",
+        "name": "github-job-one",
+        "pluginType": "TEXT",
+        "pluginRaw": {"text": "hello-github"}
+      }]]
+    }]
+  }'
+```
 
 #### Inbox 人工恢复
 
@@ -399,13 +527,31 @@ curl -X POST \
 | `POST` | `/admin/outbox-events/{outboxID}/publish` | 人工发布 `PENDING` 或 `FAILED` 事件 |
 | `POST` | `/admin/outbox-events/{outboxID}/reset-publishing` | 使用当前 `publisherID` 将遗留的 `PUBLISHING` 重置为 `FAILED` |
 
+重置接口要求提供当前记录中的 `publisherID`，可选参数 `reason` 默认为 `MANUAL_RESET`。
+
+```bash
+curl 'http://localhost:9999/admin/outbox-events?status=FAILED&page=0&size=20'
+
+curl -X POST 'http://localhost:9999/admin/outbox-events/{outboxID}/publish'
+```
+
 ### 测试
 
 ```bash
 mvn clean verify
 ```
 
-测试套件包含普通单元测试、基于 Testcontainers 的 MySQL/GitHub Schema 集成测试，以及验证核心构建 Listener 接线的 Embedded Kafka 测试。运行完整测试需要本机 Docker 可用。
+测试套件包含普通单元测试、基于 Testcontainers 的 MySQL 集成测试，以及验证核心构建 Listener 接线的 Embedded Kafka 测试。运行完整测试需要本机 Docker 可用。
+
+### 设计文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [GitHub OAuth2 Tech Design](docs/GitHub%20OAuth2%20Tech%20Design.md) | GitHub OAuth、Webhook 和 Delivery 处理的技术设计 |
+| [GitHub Repository Selection Tech Design](docs/GitHub%20Repository%20Selection%20Tech%20Design.md) | Pipeline 选择并绑定 GitHub 仓库的技术设计 |
+| [Firefly Volcano 模块最小技术设计](docs/firefly-volcano-tech-design.md) | 计划中的 `firefly-volcano` 模块（凭据加密、TOS 制品和 ECS 部署）的最小技术设计，尚未实现 |
+
+设计文档描述的是目标设计，个别细节与当前实现不同，以代码和本文档为准。
 
 ---
 
@@ -413,7 +559,7 @@ mvn clean verify
 
 ### Overview
 
-Firefly separates pipeline definitions from execution records. Four build-event types advance runtime state, and a dedicated GitHub Webhook topic receives repository events. Inbound and outbound events are stored in MySQL so failures remain observable and recoverable.
+Firefly separates pipeline definitions from execution records: Pipelines, Stages, Jobs, and Plugins each have their own configuration and Build data. Four build-event types advance runtime state, and a dedicated GitHub Webhook topic receives repository events. Inbound messages and outbound events are stored in MySQL so failures remain observable and recoverable.
 
 Key capabilities:
 
@@ -426,23 +572,29 @@ Key capabilities:
 - Prevent duplicate business execution with stable business-message UUIDs, Inbox uniqueness, and atomic claiming.
 - Commit business state and downstream Kafka events together through an Outbox.
 - Retry a failed Pipeline on the original Build records while skipping successful Stages and Jobs.
-- Recover Inbox and Outbox failures through administration APIs without polling the database.
+- Connect a single user through a GitHub OAuth App, register one webhook per repository automatically or manually, and fan one event out to several Pipelines by event type, PR action, and branch rule.
+- Recover Inbox and Outbox failures through administration APIs, without scanning or polling those records.
 
-### Maven modules
+### Repository layout
 
 ```text
 firefly/
 ├── pom.xml                         # Maven parent and Reactor entry point
+├── .env.example                    # Template for local environment variables
+├── config/                         # IntelliJ code style
+├── docs/                           # Technical design documents
 ├── firefly-app/
 │   ├── pom.xml                     # Executable Spring Boot application
 │   └── src/
 │       ├── main/java/firefly/      # Controllers, services, repositories, entities, and DTOs
 │       ├── main/resources/
 │       │   ├── application.yaml    # Application configuration
-│       │   └── v1.sql              # Complete schema for a new environment
+│       │   ├── v1.sql              # Complete schema for a new environment
+│       │   └── v2_*.sql, v3_*.sql  # Upgrade scripts for existing environments
 │       └── test/                   # Unit and integration tests
 └── firefly-github/
-    └── pom.xml                     # Maven boundary for GitHub interaction code
+    ├── pom.xml                     # GitHub protocol module
+    └── src/                        # OAuth, REST client, webhook signature check, and event parsing
 ```
 
 The root `firefly-parent` project centralizes Java and Maven plugin configuration and defines Reactor build order. The `firefly-app` module keeps the Maven `artifactId` `firefly` and depends on `firefly-github`.
@@ -485,7 +637,8 @@ flowchart LR
 
 | Item | Current value |
 | --- | --- |
-| Topics | `pipeline_message`, `stage_message`, `job_message`, `plugin_message` |
+| Build topics | `pipeline_message`, `stage_message`, `job_message`, `plugin_message` |
+| GitHub topic | `github_webhook_message` |
 | Consumer group | `firefly` |
 | Listener mode | Batch |
 | Maximum records per poll | `200` |
@@ -494,7 +647,9 @@ flowchart LR
 | Business-processing limit | `24` shared permits per application instance |
 | Execution threads | Java 25 virtual threads, one task per new message |
 
-All four listeners share one `Semaphore(24)`. A single application instance therefore executes no more than 24 Kafka business messages at once, rather than 24 for each topic. A batch is committed to its Inbox and acknowledged before virtual-thread tasks are submitted. Business failures are recovered from MySQL instead of relying on Kafka redelivery.
+The four build listeners share one `Semaphore(24)`. A single application instance therefore executes no more than 24 Kafka business messages at once, rather than 24 for each topic. A batch is committed to its Inbox and acknowledged before virtual-thread tasks are submitted. Business failures are recovered from MySQL instead of relying on Kafka redelivery.
+
+`github_webhook_message` has its own listener, which handles records one by one. It does not use the 24 permits or the Inbox tables: idempotency and retries for it live in the `github_webhook_delivery` table, see [GitHub triggers](#github-triggers).
 
 #### Inbox
 
@@ -537,7 +692,7 @@ PUBLISHING ──operator reset after verification──> FAILED ──manual pu
 
 ### Failed Pipeline retry
 
-`POST /pipeline-builds/{pipelineBuildID}/retry` accepts only a Pipeline Build in `FAILURE`:
+`POST /pipeline-builds/{pipelineBuildID}/retry` accepts only a Pipeline Build in `FAILURE` and returns `409` for any other state:
 
 1. Conditionally transition the Pipeline from `FAILURE` to `RUNNING` and increment `execution_attempt`.
 2. Reuse the original Pipeline, Stage, Job, and Plugin Build rows; no new Pipeline Build is created.
@@ -546,6 +701,53 @@ PUBLISHING ──operator reset after verification──> FAILED ──manual pu
 5. Insert the first runnable Stage event into the Outbox in the same transaction and resume after commit.
 
 Late messages from an older attempt cannot change the new attempt because their `executionAttempt` no longer matches.
+
+### GitHub triggers
+
+Firefly connects to GitHub through one GitHub OAuth App. A repository has exactly one Subscription/Webhook; several Pipelines share it through their own `github_trigger_config` and filter events with their own `branchPattern` and `triggerMatch`. The endpoints are listed under [GitHub OAuth and Webhooks](#github-oauth-and-webhooks).
+
+#### Setup
+
+1. Fill in the `GITHUB_*` variables described in [Configuration](#configuration), and set the OAuth App's callback URL to `GITHUB_REDIRECT_URI`.
+2. Open `GET /api/github/oauth/authorize` in a browser and authorize. The callback returns the Connection and its `connectionId`; the OAuth token is stored encrypted.
+3. Call `GET /api/github/connections/{id}/repositories` to see the repositories that can be subscribed.
+4. Call `PUT /api/github/connections/{id}/repositories/{owner}/{repo}/subscription` to subscribe a repository. A new subscription is `PROVISIONING` and becomes `ACTIVE` once GitHub's ping event has been received and verified.
+5. Create a Pipeline with `triggerOrigin` `GITHUB` and `triggerModel` `AUTOMATIC`, and put the subscription ID in `originInfo.subscriptionId`. The subscription must be `ACTIVE`.
+6. From then on, `push` and `pull_request` events of that repository trigger every matching Pipeline.
+
+`AUTO` mode uses the OAuth token to create, update, ping, and delete the GitHub repository webhook. `MANUAL` mode returns the secret once, when the subscription is first created, and an administrator registers the webhook in the GitHub settings.
+
+#### Matching rules
+
+| Item | Rule |
+| --- | --- |
+| Events | `originInfo.events`, any of `push` and `pull_request`; both by default |
+| PR actions | `originInfo.pullRequestActions`; `opened`, `reopened`, `synchronize`, and `ready_for_review` by default |
+| Branch to match | The pushed branch name for `push` (without `refs/heads/`), the target branch for `pull_request`; tag pushes trigger nothing |
+| `triggerMatch` | `ACCURATE` requires the branch to equal `branchPattern`; `PREFIX` requires it to start with `branchPattern` |
+| Branch-deletion pushes | Ignored, because `originInfo.ignoreDeletePush` defaults to `true` |
+
+#### Delivery processing and retries
+
+- The webhook endpoint verifies `X-Hub-Signature-256` with the repository's own secret and returns `413` for a body larger than 2 MiB. A Delivery ID is stored once; a redelivery does not trigger the Pipelines again.
+- A stored Delivery is published to `github_webhook_message` through the Outbox and processed asynchronously.
+
+```text
+RECEIVED ──claim──> PROCESSING ──every Pipeline triggered──> SUCCESS
+                         ├──no Pipeline matched──> IGNORED
+                         └──a Pipeline failed──> RETRYABLE ──attempts exhausted──> DEAD
+```
+
+- A scheduled task runs every 60 seconds by default: it reclaims Deliveries that have been processing for more than 5 minutes and retries `RETRYABLE` Deliveries that are due. A failed Delivery waits 30 seconds before its next attempt and is processed at most 5 times before it becomes `DEAD`. All of these values can be changed in [Configuration](#configuration).
+- `POST /api/github/deliveries/{deliveryId}/retry` retries a `RETRYABLE` or `DEAD` Delivery by hand.
+- A Delivery that matches several Pipelines triggers them one by one, each in its own transaction: a Pipeline that fails does not stop the others and is recorded in `github_delivery_pipeline` as `RETRYABLE` (`DEAD` once automatic retries are exhausted) with an error summary. The Delivery is then marked `RETRYABLE` and retried; a retry only runs the Pipelines that have not succeeded yet, so no Pipeline gets a second Build.
+- The per-Pipeline status is currently visible only in the `github_delivery_pipeline` table; the Delivery endpoint returns the aggregated status and error.
+
+#### Deleting and resubscribing
+
+Deleting a subscription or disconnecting the Connection disables the affected Pipeline triggers. The same repository can be subscribed again with the same `PUT` endpoint: a `DELETED` or `ORPHANED` subscription is recreated on its existing row with a new secret, optionally in the other registration mode, and `MANUAL` mode returns the secret once more. Resubscribing returns `409` while a deletion is still `DELETING`; retry the deletion first, and a Hook that no longer exists in GitHub counts as deleted. Triggers are never restored automatically; once the subscription is `ACTIVE` again, enable each Pipeline with `POST /api/github/pipelines/{pipelineId}/trigger/enable`.
+
+Firefly never deletes a webhook that an administrator registered in `MANUAL` mode: deleting a `MANUAL` subscription that already has a Hook bound disables its triggers, marks it `ORPHANED`, and returns `409` to tell the administrator to delete the Hook in GitHub.
 
 ### Technology
 
@@ -599,12 +801,20 @@ docker run -d \
   mysql:8.4
 ```
 
-`v1.sql` is the complete schema for a new environment. The MySQL image runs it only when initializing an empty volume. When upgrading an existing environment, run `v3_invalid_kafka_message.sql` from the same directory once by hand to add the `invalid_kafka_message` table.
-
 ```bash
 docker exec firefly-mysql sh -c \
   'mysqladmin ping -u"$MYSQL_USER" --password="$MYSQL_PASSWORD"'
 ```
+
+The database scripts are in `firefly-app/src/main/resources/`:
+
+| Script | Purpose |
+| --- | --- |
+| `v1.sql` | Complete schema for a new environment; the MySQL image runs it only when initializing an empty volume |
+| `v2_github_oauth.sql` | Upgrades an environment from before the GitHub integration: adds the `branch_pattern` column and adds or extends the GitHub tables |
+| `v3_invalid_kafka_message.sql` | Upgrades an existing environment: adds the `invalid_kafka_message` table |
+
+A new environment needs only `v1.sql`. For an existing environment, run the upgrade scripts that have not been applied yet by hand, in version order and once each; they are forward-only.
 
 #### 4. Start Kafka
 
@@ -642,6 +852,8 @@ for topic in pipeline_message stage_message job_message plugin_message github_we
 done
 ```
 
+> This Kafka container has no data volume, so offsets restart from 0 when it is removed and created again. The Inbox deduplicates by `(topic, kafka_partition, kafka_offset)`: if MySQL still holds the old rows, a new message that lands on an old position is ignored as a duplicate. When you recreate the local Kafka container, recreate the `firefly-mysql-data` volume as well.
+
 #### 5. Build and run
 
 Run the complete Reactor build from the repository root:
@@ -664,9 +876,11 @@ mvn clean package -DskipTests
 java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 ```
 
-The default base URL is `http://localhost:9999`. The Spring Boot Maven plugin keeps the working directory at the repository root so the application can load the root `.env` file.
+The default base URL is `http://localhost:9999`. The Spring Boot Maven plugin keeps the working directory at the repository root so the application can load the root `.env` file. Once the service is up, create and trigger a first Pipeline with the examples under [HTTP API](#http-api-1).
 
 ### Configuration
+
+The application reads `.env` from its working directory at startup; environment variables with the same names work as well.
 
 | Environment variable | Default | Required | Purpose |
 | --- | --- | --- | --- |
@@ -678,19 +892,32 @@ The default base URL is `http://localhost:9999`. The Spring Boot Maven plugin ke
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | no | Kafka broker address |
 | `SERVER_PORT` | `9999` | no | HTTP port |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | none | for GitHub | OAuth App credentials |
-| `GITHUB_REDIRECT_URI` | none | for GitHub | OAuth callback URL |
-| `GITHUB_WEBHOOK_CALLBACK_URL` | none | for GitHub | Shared HTTPS webhook URL for every repository |
-| `GITHUB_ENCRYPTION_KEY` | none | for GitHub | Base64-encoded 32-byte Token/Secret encryption key |
+| `GITHUB_REDIRECT_URI` | none | for GitHub | OAuth callback URL; its path is `/api/github/oauth/callback` |
+| `GITHUB_WEBHOOK_CALLBACK_URL` | none | for GitHub | Shared HTTPS webhook URL for every repository; its path is `/api/github/webhooks` |
+| `GITHUB_ENCRYPTION_KEY` | none | for GitHub | Base64-encoded 32-byte Token/Secret encryption key; generate one with `openssl rand -base64 32` |
+| `GITHUB_ENCRYPTION_KEY_VERSION` | `v1` | no | Version label of the encryption key |
+| `GITHUB_SCOPES` | `admin:repo_hook` | no | OAuth scopes |
+| `GITHUB_OAUTH_STATE_TTL` | `10m` | no | Lifetime of an OAuth state |
+| `GITHUB_OAUTH_BASE_URL` | `https://github.com` | no | OAuth authorization address |
+| `GITHUB_API_BASE_URL` | `https://api.github.com` | no | GitHub REST API address |
+| `GITHUB_API_VERSION` | `2026-03-10` | no | GitHub REST API version |
+| `GITHUB_USER_AGENT` | `firefly` | no | User-Agent sent to GitHub |
+| `GITHUB_PROCESSING_LEASE_TIMEOUT` | `5m` | no | A Delivery that has been processing for longer is reclaimed |
+| `GITHUB_PROCESSING_RETRY_DELAY` | `30s` | no | Wait between a failed Delivery attempt and the next one |
+| `GITHUB_PROCESSING_MAX_ATTEMPTS` | `5` | no | Maximum number of automatic attempts for a Delivery |
+| `GITHUB_PROCESSING_RECOVERY_INTERVAL` | `60s` | no | Interval of the reclaim-and-retry task |
 
 Other important defaults:
 
 - JPA: `ddl-auto: none`, `open-in-view: false`.
-- Kafka Consumer: auto-commit disabled, `auto-offset-reset: earliest`, `max-poll-records: 200`.
+- Kafka Consumer: auto-commit disabled, `auto-offset-reset: earliest`, `max-poll-records: 200`, `max.poll.interval.ms: 600000`.
 - Kafka Listener: batch mode, immediate manual ACK, `concurrency: 1`.
 - Kafka Producer: `acks: all`, idempotence enabled, at most 5 in-flight requests.
 - HikariCP: minimum idle 2, maximum pool size 30.
 
 ### HTTP API
+
+Firefly has no built-in authentication or authorization. Only `/api/github/webhooks` is meant to be reachable by GitHub from the public internet; protect every other endpoint, including `/admin/**` and the GitHub management APIs, with administrator access control at the reverse proxy or deployment layer.
 
 #### Pipeline
 
@@ -701,15 +928,124 @@ Other important defaults:
 | `POST` | `/manual_trigger/pipeline` | Create and trigger a Pipeline Build; returns its Build ID |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | Retry a failed Pipeline on its existing Build rows |
 
-UUID fields must contain exactly 64 characters, and Pipeline, Stage, and Job names must contain 10–64 characters. `stageConfigs` must contain at least one Stage, and every Stage at least one Job: neither `jobConfigs` nor any Job Chain in it may be empty, otherwise the request returns `400`. `branchPattern` is required only for automatically triggered GitHub Pipelines (`triggerOrigin` `GITHUB` with `triggerModel` `AUTOMATIC`); other Pipelines may omit it. The Chinese quick-start section contains complete create, query, and trigger examples that can be used unchanged.
+Rules for the create request:
+
+- A `uuid` has exactly 64 characters and a `name` has 10–64 characters. A Pipeline or Stage that breaks these rules is rejected with `400`; the `uuid` and `name` of a Job are not validated yet, so the caller has to get them right.
+- `stageConfigs` must contain at least one Stage, and every Stage at least one Job: neither `jobConfigs` nor any Job Chain in it may be empty, otherwise the request returns `400`.
+- `jobConfigs` is a two-dimensional array: each outer element is a Job Chain, the Jobs of a chain run serially in order, and different chains run in parallel.
+- `triggerModel` is `MANUAL` or `AUTOMATIC`, `triggerMatch` is `ACCURATE` or `PREFIX`, and `triggerOrigin` is `VOLCANO` or `GITHUB`.
+- `branchPattern` is required only for automatically triggered GitHub Pipelines (`triggerOrigin` `GITHUB` with `triggerModel` `AUTOMATIC`); other Pipelines may omit it.
+- `pluginType` is currently always `TEXT`, and its `pluginRaw.text` has at most 64 characters.
+
+The following request creates a definition with one Stage, one Job Chain, and a `TEXT` Plugin:
+
+```bash
+curl -X POST http://localhost:9999/create/pipeline \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "uuid": "1111111111111111111111111111111111111111111111111111111111111111",
+    "name": "demo-pipeline",
+    "triggerModel": "MANUAL",
+    "triggerMatch": "ACCURATE",
+    "triggerOrigin": "VOLCANO",
+    "originInfo": {
+      "ak": "<volcano-access-key>",
+      "sk": "<volcano-secret-key>"
+    },
+    "stageConfigs": [{
+      "uuid": "2222222222222222222222222222222222222222222222222222222222222222",
+      "name": "demo-stage-one",
+      "jobConfigs": [[{
+        "uuid": "3333333333333333333333333333333333333333333333333333333333333333",
+        "name": "demo-job-one",
+        "pluginType": "TEXT",
+        "pluginRaw": {"text": "hello-firefly"}
+      }]]
+    }]
+  }'
+```
+
+Read the definition and take the internal `id` from the response:
+
+```bash
+curl 'http://localhost:9999/pipeline?uuid=1111111111111111111111111111111111111111111111111111111111111111'
+```
+
+Trigger a Build with that `id`; the `uuid` in the request is the 64-character business UUID of this trigger:
+
+```bash
+curl -X POST http://localhost:9999/manual_trigger/pipeline \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "pipelineId": 1,
+    "uuid": "4444444444444444444444444444444444444444444444444444444444444444",
+    "triggerModel": "MANUAL",
+    "triggerMatch": "ACCURATE",
+    "triggerOrigin": "VOLCANO"
+  }'
+```
+
+If the Build ends in `FAILURE`, retry it on its existing rows; the response contains the Build ID and the new `executionAttempt`:
+
+```bash
+curl -X POST http://localhost:9999/pipeline-builds/1/retry
+```
 
 #### GitHub OAuth and Webhooks
 
-Protect the GitHub management APIs with deployment-level administrator access control; only `/api/github/webhooks` is intended for public GitHub delivery. The implementation supports OAuth state/PKCE, encrypted OAuth App tokens and per-repository secrets, `AUTO` or `MANUAL` webhook registration, a single shared callback URL, Delivery idempotency, retry leases, and fan-out to multiple branch-matched Pipelines. GitHub persistence uses application-managed logical references without foreign keys or SQL JOINs.
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/github/oauth/authorize` | Start OAuth authorization with state and PKCE |
+| `GET` | `/api/github/oauth/callback` | Exchange the code and store the encrypted OAuth App access token |
+| `GET` / `DELETE` | `/api/github/connections[/{id}]` | Read or disconnect the single Connection |
+| `GET` | `/api/github/connections/{id}/repositories` | List the repositories visible to the OAuth user |
+| `PUT` | `/api/github/connections/{id}/repositories/{owner}/{repo}/subscription` | Subscribe a repository in `AUTO` or `MANUAL` mode |
+| `POST` / `DELETE` | `/api/github/subscriptions/{id}/ping`, `/api/github/subscriptions/{id}` | Test or delete the webhook |
+| `POST` | `/api/github/webhooks` | Shared GitHub HMAC-SHA256 webhook endpoint |
+| `GET` / `POST` | `/api/github/deliveries/{deliveryId}`, `.../retry` | Read or retry a Delivery |
+| `POST` | `/api/github/pipelines/{pipelineId}/trigger/enable` | Explicitly re-enable the GitHub trigger of a Pipeline |
 
-A Delivery that matches several Pipelines triggers them one by one, each in its own transaction: a Pipeline that fails does not stop the others and is recorded in `github_delivery_pipeline` as `RETRYABLE` (`DEAD` once automatic retries are exhausted) with an error summary. The Delivery is then marked `RETRYABLE` and retried; a retry only runs the Pipelines that have not succeeded yet, so no Pipeline gets a second Build.
+GitHub persistence uses application-managed logical references, without foreign keys or SQL JOINs.
 
-Deleting a subscription or disconnecting the Connection disables the affected Pipeline triggers. The same repository can be subscribed again: a `DELETED` or `ORPHANED` subscription is recreated on its existing row with a new secret, optionally in the other registration mode. Resubscribing returns `409` while a deletion is still `DELETING`; retry the deletion first, and a Hook that no longer exists in GitHub counts as deleted. Triggers are never restored automatically; once the subscription is `ACTIVE` again, enable each Pipeline with `POST /api/github/pipelines/{pipelineId}/trigger/enable`.
+Subscribe a repository; `events` may be omitted and defaults to both `push` and `pull_request`:
+
+```bash
+curl -X PUT \
+  'http://localhost:9999/api/github/connections/{connectionId}/repositories/{owner}/{repo}/subscription' \
+  -H 'Content-Type: application/json' \
+  -d '{"registrationMode": "AUTO", "events": ["push", "pull_request"]}'
+```
+
+Once the subscription is `ACTIVE`, create a Pipeline triggered by the `main` branch of that repository. Every `originInfo` field except `subscriptionId` may be omitted; the defaults are listed under [Matching rules](#matching-rules):
+
+```bash
+curl -X POST http://localhost:9999/create/pipeline \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "uuid": "5555555555555555555555555555555555555555555555555555555555555555",
+    "name": "github-pipeline",
+    "triggerModel": "AUTOMATIC",
+    "triggerMatch": "ACCURATE",
+    "triggerOrigin": "GITHUB",
+    "branchPattern": "main",
+    "originInfo": {
+      "subscriptionId": "{subscriptionId}",
+      "events": ["push", "pull_request"],
+      "pullRequestActions": ["opened", "reopened", "synchronize", "ready_for_review"],
+      "ignoreDeletePush": true
+    },
+    "stageConfigs": [{
+      "uuid": "6666666666666666666666666666666666666666666666666666666666666666",
+      "name": "github-stage-one",
+      "jobConfigs": [[{
+        "uuid": "7777777777777777777777777777777777777777777777777777777777777777",
+        "name": "github-job-one",
+        "pluginType": "TEXT",
+        "pluginRaw": {"text": "hello-github"}
+      }]]
+    }]
+  }'
+```
 
 #### Manual Inbox recovery
 
@@ -724,6 +1060,13 @@ Use `PIPELINE`, `STAGE`, `JOB`, or `PLUGIN` for the `category` path variable.
 
 Pagination accepts Spring Data `page`, `size`, and `sort` parameters. The reset endpoint requires the current `processorID`; optional `reason` defaults to `MANUAL_RESET`.
 
+```bash
+curl 'http://localhost:9999/admin/kafka-messages/JOB?status=FAILURE&page=0&size=20'
+
+curl -X POST \
+  'http://localhost:9999/admin/kafka-messages/JOB/{messageUUID}/retry'
+```
+
 #### Manual Outbox recovery
 
 | Method | Path | Description |
@@ -733,10 +1076,28 @@ Pagination accepts Spring Data `page`, `size`, and `sort` parameters. The reset 
 | `POST` | `/admin/outbox-events/{outboxID}/publish` | Publish a `PENDING` or `FAILED` event once |
 | `POST` | `/admin/outbox-events/{outboxID}/reset-publishing` | Reset abandoned `PUBLISHING` to `FAILED` with its current `publisherID` |
 
+The reset endpoint requires the current `publisherID`; optional `reason` defaults to `MANUAL_RESET`.
+
+```bash
+curl 'http://localhost:9999/admin/outbox-events?status=FAILED&page=0&size=20'
+
+curl -X POST 'http://localhost:9999/admin/outbox-events/{outboxID}/publish'
+```
+
 ### Tests
 
 ```bash
 mvn clean verify
 ```
 
-The suite contains regular unit tests, MySQL/GitHub schema integration tests backed by Testcontainers, and Embedded Kafka tests for the core build listeners. Docker must be available for the complete suite.
+The suite contains regular unit tests, MySQL integration tests backed by Testcontainers, and Embedded Kafka tests for the core build listeners. Docker must be available for the complete suite.
+
+### Design documents
+
+| Document | Content |
+| --- | --- |
+| [GitHub OAuth2 Tech Design](docs/GitHub%20OAuth2%20Tech%20Design.md) | Technical design of GitHub OAuth, webhooks, and Delivery processing |
+| [GitHub Repository Selection Tech Design](docs/GitHub%20Repository%20Selection%20Tech%20Design.md) | Technical design of selecting and binding a GitHub repository for a Pipeline |
+| [Firefly Volcano minimal tech design](docs/firefly-volcano-tech-design.md) | Minimal technical design of the planned `firefly-volcano` module (credential encryption, TOS artifacts, and ECS deployment); not implemented yet |
+
+The design documents are written in Chinese and describe the target design; a few details differ from the current implementation, so the code and this README take precedence.
