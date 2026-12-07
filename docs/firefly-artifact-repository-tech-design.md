@@ -903,18 +903,19 @@ public interface ArtifactDeliveryService {
 firefly:
   artifact:
     upload:
-      max-size: ${ARTIFACT_UPLOAD_MAX_SIZE:1GB}
-      max-concurrent: ${ARTIFACT_UPLOAD_MAX_CONCURRENT:4}
+      max-size: 1GB
+      max-concurrent: 4
     download:
-      presign-ttl: ${ARTIFACT_DOWNLOAD_PRESIGN_TTL:10m}
+      presign-ttl: 10m
     trigger:
       selectable-limit: 100
 ```
 
-`trigger.selectable-limit` 是执行流水线时可以选择的制品数量，也就是 9.3 里的 N。
+这四项的值都直接写在 `application.yaml` 里，不引用环境变量；要改就改配置文件，改完重启
+生效。
 
-- 它的值直接写在 `application.yaml` 里，不像上面三项那样引用环境变量；要改就改配置文件，
-  改完重启生效。
+`trigger.selectable-limit` 是执行流水线时可以选择的制品数量，也就是 9.3 里的 N：
+
 - 必须是正整数，否则启动失败。
 - 对所有流水线生效，不能按流水线或制品库单独设置。
 
