@@ -1,7 +1,7 @@
 # Firefly 制品库最小技术设计
 
 > 状态：Draft（待评审，第 17 节列出尚未确定的事项）
-> 版本：v0.5
+> 版本：v0.6
 > 日期：2026-12-08
 > 目标代码库：Firefly（Java 25、Spring Boot 3.5、Maven 多模块）
 > 相关文档：[Firefly Volcano 模块最小技术设计](firefly-volcano-tech-design.md)（下称"火山文档"）
@@ -29,6 +29,7 @@
 - 按制品名查询制品，直接查索引，不扫描 Bucket。
 - 新的触发源类型 `ARTIFACT`：创建流水线时必须选择一个制品库；每次手动执行时必须在这个
   制品库下选择一个制品。
+- 执行时只能选择最近的 N 个制品；N 默认 100，在配置文件里设置。
 - 每次执行保存一份不可变的制品快照，供本次构建里所有部署 Job 共用。
 - 向部署插件提供"取本次制品快照"和"生成单对象下载地址"两个能力。
 
@@ -147,12 +148,14 @@
 
 ### 2.7 创建时选制品库，执行时选制品
 
-使用 `ARTIFACT` 触发源的流水线遵守两条规则：
+使用 `ARTIFACT` 触发源的流水线遵守三条规则：
 
 - **创建时必须选择一个制品库，且只能选一个**。它保存在流水线的触发源配置里。本次没有修改
   流水线的接口，所以创建后不能更换。创建时还可以同时限定一个上传名。
 - **每次执行时必须选择一个制品，且只能从这条流水线的制品库里选**。执行请求不能指定
   制品库，也就选不到别的制品库里的制品。后端从索引生成不可变快照并随本次构建保存。
+- **能选的只有最近的 N 个制品**。"最近"按上传时间倒序，正式版本和 SNAPSHOT 都可以选；
+  N 默认 100，写在配置文件里。更早的制品仍然在制品库里，只是执行时选不到（见 9.3）。
 
 制品的选择属于"这一次触发"，而不是某个 Job：同一次构建里的所有部署 Job 使用同一个制品。
 这对应 GitHub 触发时一次触发携带一个提交。
@@ -695,9 +698,10 @@ curl --fail -T target/order-service.jar \
   `uploadedAt`、`uploadedBy` 和 `current`（是否当前内容）。正式版本只有一项。它用来回答
   "这个 SNAPSHOT 被覆盖过几次"和"某次构建部署的是哪一份"（按 SHA-256 对照）。
 - **流水线可选制品**：按流水线解析它的触发源配置，分页返回这条流水线执行时可以选择的
-  制品，也就是它的制品库下的全部制品，按上传时间倒序。触发源限定了上传名时只返回该上传名
-  的制品；没有限定时可以用 `uploadName` 参数过滤。每一项的字段与制品列表相同。响应同时
-  带上制品库的引用、名称和类型，以及触发源限定的上传名（没有限定时为空），供执行页面展示。
+  制品，也就是它的可选范围：最近的 N 个（见 9.3），按上传时间倒序。触发源没有限定上传名时
+  可以用 `uploadName` 参数过滤；过滤在这 N 个之内进行，不会带出范围以外的制品。每一项的
+  字段与制品列表相同。响应同时带上制品库的引用、名称和类型，触发源限定的上传名（没有限定
+  时为空），以及 N 的当前值，供执行页面展示。
 
 响应不包含对象 Key、Bucket、ETag、预签名地址和任何凭据信息。
 
@@ -745,7 +749,34 @@ curl --fail -T target/order-service.jar \
 一条流水线只能选择一个制品库，选定后不能更换：本次没有修改流水线的接口，要换制品库只能
 新建流水线。被流水线引用的制品库不能删除（见 6.3）。
 
-### 9.3 手动执行
+### 9.3 可选范围：最近 N 个制品
+
+执行流水线时，不是制品库里的所有制品都能选，只能选最近的 N 个。N 默认 100，写在配置文件里
+（见第 12 节），对所有流水线生效。
+
+"最近 N 个"按下面的方式确定：
+
+1. 先确定这条流水线的范围：它的制品库下的全部制品；触发源限定了上传名时，只算这个上传名的
+   制品。
+2. 在这个范围内按当前内容的上传时间倒序排列（`uploaded_at` 相同时按 `id` 倒序），取前 N
+   个。
+
+说明：
+
+- SNAPSHOT 制品可以选。它和正式版本放在一起排序，一起计入这 N 个，没有区别对待。
+- 排序用的是当前内容的上传时间，所以 SNAPSHOT 被覆盖之后会重新排到最前面。
+- 限定了上传名的流水线，N 个只在这个上传名里算。没有限定时，N 个是整个制品库合在一起算的：
+  制品库被多个应用共用时，上传少的应用可能一个制品都排不进来。这样的流水线建议限定上传名。
+- 范围在用到的时候现算，不单独保存。有新制品上传之后，排在最后的那个随即退出范围。
+- 这个限制只管"执行时能选什么"：
+  - 制品库自己的制品列表不受影响，仍然能看到全部制品；
+  - 已经触发的构建不受影响，它们用的是触发时保存的快照，即使那个制品后来退出了范围；
+  - 退出范围的制品仍然留在制品库和 TOS 里，它不是清理规则。
+
+"流水线可选制品"接口（见第 8 节）和手动执行时的校验（见 9.4）使用同一个范围：列表里没有
+的制品，提交时也不会被接受。
+
+### 9.4 手动执行
 
 `PipelineBuildRequest` 增加一个字段 `triggerInput`（`JsonNode`），含义由触发源自己解释，
 与创建时的 `originInfo` 对应；其他触发源不使用它，对 `ARTIFACT` 触发源则是必填的。
@@ -769,7 +800,12 @@ curl --fail -T target/order-service.jar \
 1. 按 `pipelineID` 读取 `artifact_trigger_config`；
 2. 按"制品库 + 制品名"读取 `artifact`，必须存在；
 3. 触发源限定了上传名时，这个制品的上传名必须与它相同；
-4. 返回 `ArtifactMessageEntity`，其中只带 `artifactId` 和此刻的 `currentRevisionId`。
+4. 这个制品必须在可选范围内（见 9.3）；
+5. 返回 `ArtifactMessageEntity`，其中只带 `artifactId` 和此刻的 `currentRevisionId`。
+
+第 4 步不需要把 N 个制品都读出来：只要数一下范围内比它更新的制品（`uploaded_at` 更晚，
+或者相同而 `id` 更大）有没有达到 N 个。查询带 `LIMIT N`，走 `artifact` 表已有的索引，
+代价不随制品库里的制品总数增长。
 
 随后 `ArtifactTrigger.saveRealTrigger()` 在同一个事务里按这个修订 ID 读取修订，把快照写入
 `artifact_trigger`。
@@ -784,6 +820,9 @@ curl --fail -T target/order-service.jar \
   `404 ARTIFACT_NOT_FOUND`。
 - 触发源限定了上传名，而所选制品不是这个上传名时，返回
   `400 ARTIFACT_SELECTION_NOT_ALLOWED`。
+- 所选制品不在最近 N 个之内时，返回 `400 ARTIFACT_SELECTION_OUT_OF_RANGE`。打开列表之后、
+  提交之前如果又有新的上传，排在末尾的制品可能已经退出范围，这时同样返回这个错误，重新
+  选择即可。
 - 选中 SNAPSHOT 时，固定的是触发这一刻的当前修订，之后的覆盖不影响本次构建。要部署新上传
   的内容，需要重新执行流水线。
 - 整个过程只访问数据库，不调用 TOS（见 2.8）。
@@ -852,7 +891,7 @@ public interface ArtifactDeliveryService {
 | `GET` | `/api/artifacts/repositories/{repositoryId}/artifacts` | 制品列表（分页，可按 `uploadName` 过滤） |
 | `GET` | `/api/artifacts/repositories/{repositoryId}/artifacts/{artifactName}` | 制品详情 |
 | `GET` | `/api/artifacts/repositories/{repositoryId}/artifacts/{artifactName}/revisions` | 上传历史 |
-| `GET` | `/api/artifacts/pipelines/{pipelineId}/artifacts` | 该流水线执行时可选的制品（分页） |
+| `GET` | `/api/artifacts/pipelines/{pipelineId}/artifacts` | 该流水线执行时可选的制品（最近 N 个，分页） |
 | `POST` | `/create/pipeline` | 已有接口；`originInfo` 选择制品库 |
 | `POST` | `/manual_trigger/pipeline` | 已有接口；`triggerInput` 提交所选制品 |
 
@@ -868,7 +907,16 @@ firefly:
       max-concurrent: ${ARTIFACT_UPLOAD_MAX_CONCURRENT:4}
     download:
       presign-ttl: ${ARTIFACT_DOWNLOAD_PRESIGN_TTL:10m}
+    trigger:
+      selectable-limit: 100
 ```
+
+`trigger.selectable-limit` 是执行流水线时可以选择的制品数量，也就是 9.3 里的 N。
+
+- 它的值直接写在 `application.yaml` 里，不像上面三项那样引用环境变量；要改就改配置文件，
+  改完重启生效。
+- 必须是正整数，否则启动失败。
+- 对所有流水线生效，不能按流水线或制品库单独设置。
 
 TOS 的连接超时、读超时和 Endpoint 规则沿用火山文档第 13 节的 `firefly.volcano.tos.*`。
 
@@ -915,6 +963,7 @@ ARTIFACT_NOT_FOUND
 ARTIFACT_SELECTION_REQUIRED
 ARTIFACT_SELECTION_INVALID
 ARTIFACT_SELECTION_NOT_ALLOWED
+ARTIFACT_SELECTION_OUT_OF_RANGE
 ARTIFACT_AUTOMATIC_TRIGGER_UNSUPPORTED
 ARTIFACT_OBJECT_MISSING
 ARTIFACT_OBJECT_CHANGED
@@ -926,7 +975,7 @@ ARTIFACT_OBJECT_CHANGED
 
 | 火山文档 | 变化 |
 | --- | --- |
-| 1.1、2.5 | "从 Job 配置的 TOS Prefix 选择最近 10 个制品"改为"从触发源引用的制品库选择制品" |
+| 1.1、2.5 | "从 Job 配置的 TOS Prefix 选择最近 10 个制品"改为"从触发源引用的制品库里最近 N 个制品中选择"（见本文 9.3） |
 | 5.1 | TOS 客户端增加 `headBucket`、`putObject`、`deleteObject`；Firefly 不再使用 `listObjects` |
 | 6.3 | 制品的凭据来自制品库的 Connection；Pipeline Binding 是否保留给 ECS 使用需要另行决定（见 17.2） |
 | 7.1～7.4 | 由本文第 7～9 节取代。其中按扩展名推断 `artifact_handling` 的规则保留，输入改为制品快照里的扩展名 |
@@ -955,6 +1004,7 @@ ARTIFACT_OBJECT_CHANGED
 - 触发时的上传名限定：限定、未限定、不匹配。
 - 新建制品库的字段规则：名称、类型、`keyPrefix` 的合法与非法取值，以及省略时的默认值。
 - `ArtifactDownload.toString()` 不含地址。
+- `selectable-limit` 小于 1 时启动失败。
 
 ### 16.2 集成测试
 
@@ -986,6 +1036,13 @@ Testcontainers MySQL 加一个假的 `ArtifactStorage`：
 - 手动执行只能选到本流水线制品库里的制品：另一个制品库里有同名制品时仍返回 `404`；
   `triggerInput` 带有 `repositoryId` 等多余字段时返回 `400`。
 - 流水线可选制品接口：只返回本流水线制品库下的制品，遵守上传名限定，分页正确。
+- 可选范围：制品数量超过 N 时，流水线可选制品接口只返回最近的 N 个，分页和 `uploadName`
+  过滤都在这 N 个之内；触发源限定了上传名时，N 个只在这个上传名里算；制品库自己的制品
+  列表仍然返回全部。
+- 手动执行与可选范围：选择第 N 个成功；选择第 N+1 个返回
+  `400 ARTIFACT_SELECTION_OUT_OF_RANGE`，且不留下任何构建记录；再上传一个新制品之后，
+  原来的第 N 个也被拒绝；范围外的 SNAPSHOT 被覆盖之后重新可选。
+- 已经触发的构建选中的制品退出范围之后，`prepareDownload()` 仍然成功。
 - 手动执行成功后 `artifact_trigger` 与构建一一对应，快照字段与当时的当前修订一致。
 - 选中 SNAPSHOT 触发之后再覆盖它：已有构建的快照不变，`prepareDownload()` 给出的仍是旧
   修订的对象；新触发的构建拿到新修订。
@@ -1039,6 +1096,8 @@ Testcontainers MySQL 加一个假的 `ArtifactStorage`：
 - 查询只读索引，不调用 `ListObjects`。
 - 流水线创建时必须选择一个制品库；每次手动执行时必须且只能在这个制品库下选择一个制品，
   后端生成不可变快照。
+- 执行时只能选到最近的 N 个制品（N 默认 100，可以在配置文件里修改）；可选制品列表和触发时
+  的校验使用同一个范围。
 - 选择校验失败时不留下任何构建记录；触发过程不调用 TOS。
 - 部署插件可以按构建取得制品快照和单对象预签名地址；对象缺失或被替换时明确失败。
 - AK/SK 和预签名地址不出现在流水线配置、Kafka、日志和接口响应中。
