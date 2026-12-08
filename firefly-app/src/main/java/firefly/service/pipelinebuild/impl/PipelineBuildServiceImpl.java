@@ -117,13 +117,13 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
             .setPipelineUUID(pipelineBuildRequest.getUuid())
             .setTriggerOrigin(pipelineBuildRequest.getTriggerOrigin())
             .setExecutionAttempt(0)
-            .setBuildStatus(BuildStatus.PENDING);
+            .setBuildStatus(BuildStatus.PENDING)
+            .setTriggerInput(pipelineBuildRequest.getTriggerInput());
         return pipelineBuildDto;
     }
 
     @Override
-    public Long triggerPipeline(PipelineBuildRequest pipelineBuildRequest) {
-        PipelineBuildDto pipelineBuildDto = this.parsePipelineBuildRequest(pipelineBuildRequest);
+    public Long triggerPipeline(PipelineBuildDto pipelineBuildDto) {
         Long pipelineBuildID = this.buildPipeline(pipelineBuildDto);
         BaseMessage message = this.buildMessage(pipelineBuildDto, pipelineBuildID);
         triggerCenter.dispatch(message);
