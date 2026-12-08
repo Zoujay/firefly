@@ -20,6 +20,7 @@
 
     <modules>
         <module>firefly-github</module>
+        <module>firefly-artifact</module>
         <module>firefly-app</module>
     </modules>
 
