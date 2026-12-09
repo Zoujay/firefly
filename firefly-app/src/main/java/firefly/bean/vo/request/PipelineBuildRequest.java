@@ -1,5 +1,7 @@
 package firefly.bean.vo.request;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import firefly.constant.TriggerMatch;
 import firefly.constant.TriggerModel;
 import firefly.constant.TriggerOrigin;
@@ -37,4 +39,10 @@ public class PipelineBuildRequest implements Serializable {
 
     @NotNull
     private TriggerOrigin triggerOrigin;
+
+    /**
+     * 本次触发的输入，含义由触发源自己解释，与创建时的 originInfo 对应。ARTIFACT 触发源用它提交
+     * 所选的制品，是必填的；其他触发源不使用它。
+     */
+    private JsonNode triggerInput;
 }
