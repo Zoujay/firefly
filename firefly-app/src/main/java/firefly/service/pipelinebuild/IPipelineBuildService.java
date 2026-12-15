@@ -17,7 +17,13 @@ public interface IPipelineBuildService {
 
     PipelineBuildDto parsePipelineBuildRequest(PipelineBuildRequest pipelineBuildRequest);
 
-    Long triggerPipeline(PipelineBuildRequest pipelineBuildRequest);
+    /**
+     * 建单、写触发记录和 Outbox，全部在一个事务里。
+     *
+     * <p>传进来的 PipelineBuildDto 已经在事务之外准备好（见 TriggerOriginPreparer）：触发源需要
+     * 向别的服务取回的信息都在里面，这个方法只读写流水线服务自己的数据库。
+     */
+    Long triggerPipeline(PipelineBuildDto pipelineBuildDto);
 
     PipelineRetryResponse retryPipeline(Long pipelineBuildID);
 

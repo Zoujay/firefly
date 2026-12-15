@@ -86,3 +86,12 @@ firefly:
       retry-delay: ${GITHUB_PROCESSING_RETRY_DELAY:30s}
       max-attempts: ${GITHUB_PROCESSING_MAX_ATTEMPTS:5}
       recovery-interval: ${GITHUB_PROCESSING_RECOVERY_INTERVAL:60s}
+  # 制品库服务（firefly-artifact）。这些值直接写在这里，不走环境变量。
+  artifact:
+    service:
+      base-url: http://localhost:9998
+      connect-timeout: 3s
+      read-timeout: 10s
+    trigger:
+      # 执行流水线时可以选择的制品数量：只能选最近上传的这么多个。必须是正整数。
+      selectable-limit: 100

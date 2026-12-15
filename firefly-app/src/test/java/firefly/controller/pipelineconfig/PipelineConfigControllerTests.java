@@ -1,19 +1,27 @@
 package firefly.controller.pipelineconfig;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import firefly.artifact.controller.ArtifactExceptionHandler;
+import firefly.artifact.exception.ArtifactException;
 import firefly.service.pipelineconfig.IPipelineConfigService;
+import firefly.service.triggerorigin.TriggerOriginPreparer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -41,6 +49,9 @@ class PipelineConfigControllerTests {
     @Mock
     private IPipelineConfigService pipelineConfigService;
 
+    @Mock
+    private TriggerOriginPreparer triggerOriginPreparer;
+
     @InjectMocks
     private PipelineConfigController pipelineConfigController;
 
@@ -51,6 +62,7 @@ class PipelineConfigControllerTests {
         mockMvc =
             MockMvcBuilders.standaloneSetup(pipelineConfigController)
                 .setValidator(validator)
+                .setControllerAdvice(new ArtifactExceptionHandler())
                 .build();
     }
 
@@ -60,6 +72,35 @@ class PipelineConfigControllerTests {
             .andExpect(status().isOk());
 
         verify(pipelineConfigService).createPipeline(any());
+    }
+
+    /** 触发源的校验可能包含远程调用，必须先于 createPipeline() 的事务。 */
+    @Test
+    void createPipelineValidatesTheTriggerOriginBeforeTheTransaction() throws Exception {
+        createPipeline(pipelineRequest("p".repeat(64), stages("s".repeat(64), VALID_JOB_CONFIGS)))
+            .andExpect(status().isOk());
+
+        InOrder inOrder = inOrder(triggerOriginPreparer, pipelineConfigService);
+        inOrder.verify(triggerOriginPreparer).validateBeforeCreate(any());
+        inOrder.verify(pipelineConfigService).createPipeline(any());
+    }
+
+    @Test
+    void createPipelineIsNotStartedWhenTheTriggerOriginRejectsTheRequest() throws Exception {
+        doThrow(
+                new ArtifactException(
+                    HttpStatus.NOT_FOUND,
+                    "ARTIFACT_REPOSITORY_NOT_FOUND",
+                    "Artifact repository was not found"))
+            .when(triggerOriginPreparer)
+            .validateBeforeCreate(any());
+
+        createPipeline(pipelineRequest("p".repeat(64), stages("s".repeat(64), VALID_JOB_CONFIGS)))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_REPOSITORY_NOT_FOUND"))
+            .andExpect(jsonPath("$.message").value("Artifact repository was not found"));
+
+        verifyNoInteractions(pipelineConfigService);
     }
 
     @Test

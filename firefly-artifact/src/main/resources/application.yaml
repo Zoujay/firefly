@@ -1,0 +1,47 @@
+# 制品库服务的配置。所有的值都直接写在这个文件里，不引用环境变量；要改就改文件，改完重启生效。
+# 数据库账号和 TOS 的 AK/SK 不在这里：它们写在 firefly-artifact-secret.yaml 里，那个文件放在
+# 启动制品库服务的目录下，不提交到代码仓库（模板见仓库根目录的
+# firefly-artifact-secret.example.yaml）。
+
+server:
+  port: 9998
+
+spring:
+  application:
+    name: firefly-artifact
+
+  config:
+    import: optional:file:./firefly-artifact-secret.yaml
+
+  datasource:
+    url: jdbc:mysql://localhost:3306/firefly_artifact
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+
+  mvc:
+    formcontent:
+      filter:
+        # 上传接口直接读取请求体的原始字节。关掉这个过滤器，免得带着表单 Content-Type 的 PUT
+        # 请求被它先整个读进内存。
+        enabled: false
+
+firefly:
+  artifact:
+    upload:
+      # 单个制品的大小上限。1GB 表示 1 GiB；不得超过 5000000000 字节（5 GB），否则启动失败。
+      max-size: 1GB
+      # 同时进行的上传数量上限，超过时返回 429，不排队。
+      max-concurrent: 4
+    download:
+      # 预签名下载地址的有效期，要覆盖云助手排队和虚拟机下载的时间。
+      presign-ttl: 10m
+    tos:
+      # 只允许 https。预签名地址用的也是这个 Endpoint，目标虚拟机必须能访问到它。
+      endpoint: https://tos-cn-beijing.volces.com
+      # 所有制品库的 Bucket 都必须在这个 Region 里。
+      region: cn-beijing
+      connect-timeout: 3s
+      read-timeout: 60s
