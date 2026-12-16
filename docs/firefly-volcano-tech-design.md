@@ -1,8 +1,8 @@
 # Firefly Volcano 模块最小技术设计
 
 > 状态：Draft（待评审，第 20 节列出尚未确认的选择、已知限制和没有核实的事项）
-> 版本：v3.0
-> 日期：2026-12-16
+> 版本：v3.1
+> 日期：2026-12-17
 > 目标代码库：Firefly（Java 25、Spring Boot 3.5、Maven 多模块）
 > 相关文档：[Firefly 制品库最小技术设计](firefly-artifact-repository-tech-design.md)（下称"制品库文档"）
 >
@@ -32,6 +32,8 @@
   或失败。
 - 同一次部署，命令最多发送一次。消息被重新处理、服务重启后恢复，都不会让同一个制品被
   部署两遍。
+- 失败的构建可以重试：没有成功的部署 Job 用同一个制品重新部署一次，已经成功的部署不重复
+  执行（见 2.6）。
 - 创建流水线时校验：部署 Job 的配置合法，触发源是 `ARTIFACT`，目标实例存在、是 Linux、
   云助手在线。
 - 查询一次构建的部署结果。
@@ -42,7 +44,7 @@
 - 一个 Job 部署多台实例，以及分批、灰度。
 - 实例列表、按名称或标签选择实例。目标实例以实例 ID 填写。
 - Windows 实例；容器和 Kubernetes；SSH。
-- 重试。含部署 Job 的构建不能重试，要重新部署就重新执行流水线（见 2.6）。
+- 自动重试。部署失败之后不会自己再来一次，由使用者重试构建（见 2.6）。
 - 回滚接口；停止正在执行的命令。
 - 服务重启后自动接着等待。需要人工操作一次（见 10.5）。
 - 多地域、多账号；把凭据存进数据库并加密。
@@ -89,7 +91,8 @@
 | Bootstrap | Firefly 渲染并下发的那段 Bash 命令：下载、校验、放置、切换、执行部署脚本 |
 | 部署脚本 | 使用者在 Job 配置里写的 Bash 脚本，由 Bootstrap 在最后一步执行 |
 | 发布目录 | 目标机上保存一次部署内容的目录：`<root-dir>/<appName>/releases/<releaseId>` |
-| 部署记录 | `volcano_deploy_build` 表里的一行，对应一个部署 Job 的一次构建 |
+| 尝试 | 一次构建的第几轮执行（`executionAttempt`）：第一次执行是 0，每重试一次构建加 1 |
+| 部署记录 | `volcano_deploy_build` 表里的一行，对应一个部署 Job 的一次尝试 |
 
 ## 2. 核心设计决策
 
@@ -107,7 +110,8 @@
 那一份快照，通过 `ArtifactDeliveryService` 取得。
 
 - 包含 `VOLCANO_DEPLOY` Job 的流水线，触发源必须是 `ARTIFACT`，创建流水线时校验。
-- 一次构建只有一份制品快照。流水线里有多个部署 Job 时，它们部署的是同一个制品。
+- 一次构建只有一份制品快照。流水线里有多个部署 Job 时，它们部署的是同一个制品；重试构建
+  时用的也是这一份。
 
 ### 2.3 通过云助手下发命令，目标机自己下载
 
@@ -136,19 +140,27 @@ Runner 可能因为消息被重新处理而再次进入（见 10.5）。所以�
 - 不确定命令是否已经发出时，按作业名称查询，查到就接着等，查不到就以"不确定是否已发出"
   结束，**不重发**。
 
-宁可把一次没有发出去的部署记成失败，也不让同一个制品被部署两遍。细节见 10.3。
+宁可把一次没有发出去的部署记成失败，也不自动再发一次；要不要再部署，由使用者决定（见
+2.6）。这里的"一次部署"是部署 Job 的一次尝试，对应一条部署记录。细节见 10.3。
 
-### 2.6 含部署 Job 的构建不能重试
+### 2.6 重试构建就是重新部署一次
 
-对包含 `VOLCANO_DEPLOY` Job 的构建调用重试接口，返回 `409 VOLCANO_DEPLOY_RETRY_UNSUPPORTED`。
+现有的重试接口（`POST /pipeline-builds/{pipelineBuildID}/retry`）对含部署 Job 的构建同样
+有效，规则不变：只接受 `FAILURE` 的构建，已经成功的 Job 不再执行，其余的 Job 进入新的一次
+尝试。对部署 Job 来说：
 
-- 重试等于再部署一次。要做对，需要按尝试次数保留每一次的部署记录，还要把
-  `retryPipeline()` 里只认识 `TEXT` 的重置逻辑改成通用的。第一版不做。
-- 现有的 `retryPipeline()` 不会重置部署记录，不拦截的话重试会在 `startPluginBuild()` 处
-  失败。
-- 要重新部署，就重新执行流水线并选择同一个制品。
-- 部署 Job 还没有启动的构建同样不能重试。例如同一个 Stage 里别的 Job 先失败了，部署 Job
-  会一直停在 `PENDING`，这时也要重新执行流水线。
+- **已经成功的部署不重复执行。** 没有成功的部署 Job，包括上一次没有轮到的，重新部署一次：
+  重新取下载地址，发送一条新的命令。
+- **部署的还是这次构建当初选的制品**，目标实例和部署脚本也不变。要换制品，就重新执行
+  流水线。
+- **每次尝试有自己的一条部署记录**，旧的记录原样保留（见 9.2）。2.5 的保证对每一次尝试
+  分别成立。
+- **上一次结果未知时，也直接重新部署**，不先查证上一次的命令。它可能已经部署成功，也可能还在
+  执行，所以同一个制品可能被部署两遍，这是使用者主动要求的。两份部署脚本不会在目标机上同时
+  执行，由部署锁保证（见 8.4）。先查证、已经成功就采用它的结果，可以少部署一遍，但要多一条
+  状态分支，不采用。
+
+步骤和重试之前要看的事情见 10.7。
 
 ### 2.7 ECS 凭据放在流水线服务的配置文件里
 
@@ -209,6 +221,9 @@ Firefly 只读写目标机上的一个目录：`<root-dir>/<appName>`。每次�
 6. Runner 每隔几秒调用 `DescribeInvocationResults`，直到命令结束或超过期限；把结果写进
    部署记录（`FINISHED`），返回 `SUCCESS` 或 `FAILURE`。
 7. 框架照常发出 Plugin 结果消息，Job、Stage、Pipeline 依次结束。
+
+重试构建时，没有成功的部署 Job 得到一条新的 `PENDING` 部署记录，从第 2 步重新开始（见
+10.7）。
 
 ## 4. 代码位置与依赖
 
@@ -406,6 +421,8 @@ AK/SK 不出现在数据库、流水线配置、Kafka、日志和接口响应里
 - 制品库服务返回错误时它抛出 `ArtifactException`，部署以同一个错误码失败，例如
   `ARTIFACT_OVERWRITTEN`（所选的 SNAPSHOT 在触发之后被覆盖）、`ARTIFACT_OBJECT_MISSING`、
   `ARTIFACT_SERVICE_UNAVAILABLE`。这时命令还没有发送。
+- 每次尝试各取一次地址，制品库服务每次都重新核对制品。所选的 SNAPSHOT 已经被覆盖时，重试
+  构建同样以 `ARTIFACT_OVERWRITTEN` 失败，只能重新执行流水线。
 
 ### 7.3 处理方式
 
@@ -466,7 +483,7 @@ systemd 单元。
 2. 目标实例是 Linux，处于运行中，装有云助手 Agent 且状态为 `Running`，并且在
    `firefly.volcano.region` 指定的地域。
 3. 目标实例上有这些命令：`bash`、`curl`、`base64`、`sha256sum`、`flock`、`wc`、`readlink`、
-   `tail`；部署 `tar.gz` 制品还需要 `tar` 和 `gzip`，部署 `zip` 制品还需要 `unzip`。
+   `tail`、`timeout`；部署 `tar.gz` 制品还需要 `tar` 和 `gzip`，部署 `zip` 制品还需要 `unzip`。
    完整安装的发行版通常自带前面几个，`unzip` 常常需要另外安装。Bootstrap 还用到了 GNU
    coreutils 才有的 `mv -T` 和 `head -n -N`；只带 BusyBox 的系统（例如 Alpine）没有测试过。
 4. `runAs` 指定的用户存在，并且可以创建和写入 `<root-dir>/<appName>`。
@@ -536,6 +553,7 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 - 开始执行时，`current` 已经指向新的发布目录。
 - 返回 0 表示部署成功，其他值表示失败。退出码 200～210 留给 Bootstrap 使用，脚本以这个
   范围内的值退出时统一记成 210。
+- 脚本要能重复执行：重试构建和重新执行流水线都会再执行一次，而上一次可能只做到一半。
 - `timeoutSeconds` 管的是整条命令，下载和解压的时间也算在里面。
 - 长时间运行的进程交给 systemd 之类的进程管理器。脚本里用 `nohup … &` 启动的进程在命令
   结束之后是否存活没有核实。
@@ -578,7 +596,8 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
    直接当作目录名、文件名（为空、带 `/`、是 `.` 或 `..`）时以 205 退出。此时还没有创建
    任何目录。
 2. **加锁。** 先创建应用目录（已经存在时不变），再对 `<appDir>/.lock` 执行 `flock -n`。
-   同一台机器上同一个应用已经有部署在进行时，以 201 退出，不等待。
+   同一台机器上同一个应用已经有部署在进行时，以 201 退出，不等待。重试构建时，上一次的
+   命令如果还在执行，新的命令就是在这里被挡住的。
 3. **准备目录。** 同名的发布目录已经存在时以 205 退出；清空 `tmp`（拿到锁之后，里面剩下
    的只可能是上一次被强制终止留下的）；创建发布目录和这次部署的日志文件；把部署脚本写到
    `tmp` 下。
@@ -593,7 +612,9 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 7. **切换。** 记下 `current` 原来指向哪里，再把它指向新的发布目录。切换用"建临时链接再
    `mv -T`"完成，是一次原子的重命名。
 8. **执行部署脚本。** 输出写入 `logs/<releaseId>.log`，结束后把末尾 8 KB 打印出来。脚本
-   不继承锁的文件描述符，它启动的后台进程不会一直占着锁。
+   不继承锁的文件描述符，它启动的后台进程不会一直占着锁；拿着锁的是等它结束的那个进程，
+   所以即使 Bootstrap 被单独终止，脚本结束之前锁也不会放开，后来的部署不会与它同时执行。
+   脚本的时间上限同样等于整条命令的超时，道理与第 4 步相同。
 9. **脚本失败时**，把 `current` 指回第 7 步记下的位置（原来没有就删除 `current`），以脚本
    的退出码退出。新的发布目录保留，便于排查。
 10. **脚本成功时**，删除多余的发布目录和日志，只保留最近 `keep-releases` 个（默认 5），
@@ -607,7 +628,8 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 
 命令因为超时被云助手强制终止时，上面的收尾可能来不及做：`current` 可能已经指向新的发布
 目录，`tmp` 和不完整的发布目录可能留下。`tmp` 会在下一次部署开始时清空，留下的发布目录
-随保留个数被清理。
+随保留个数被清理。部署脚本如果没有一起被终止，在它结束或者到达时间上限之前，新的部署会以
+201 失败。
 
 退出码：
 
@@ -620,7 +642,7 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 | 204 | 大小或 SHA-256 不一致 | `VOLCANO_DEPLOY_VERIFY_FAILED` |
 | 205 | 参数不合法，或者目录、解压、放置、切换失败 | `VOLCANO_DEPLOY_PREPARE_FAILED` |
 | 210 | 部署脚本以 200～210 之间的值退出 | `VOLCANO_DEPLOY_SCRIPT_FAILED` |
-| 其他非 0 | 部署脚本的退出码 | `VOLCANO_DEPLOY_SCRIPT_FAILED` |
+| 其他非 0 | 部署脚本的退出码；脚本到了时间上限时是 124 | `VOLCANO_DEPLOY_SCRIPT_FAILED` |
 
 渲染规则：
 
@@ -639,9 +661,9 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 - 渲染时去掉模板里的注释行（第一行除外），节省空间。
 - 标准错误并入标准输出，Bootstrap 自己的提示都以 `firefly:` 开头。
 
-附录 A 的参考脚本在一个 Oracle Linux 9 容器里按 25 个场景执行过，95 项检查全部通过
-（bash 5.1、curl 7.76、GNU tar 1.34、coreutils 8.32；`flock` 和 `unzip` 用的是 BusyBox
-1.37）。它**没有**在火山 ECS 实例上通过云助手执行过，见 16.4。
+附录 A 的参考脚本在一个 Oracle Linux 9 容器里按 29 个场景执行过，116 项检查全部通过，去掉
+注释行前后各跑了一遍（bash 5.1、curl 7.76、GNU tar 1.34、coreutils 8.32；`flock` 和
+`unzip` 用的是 BusyBox 1.37）。它**没有**在火山 ECS 实例上通过云助手执行过，见 16.4。
 
 ### 8.5 命令大小
 
@@ -653,7 +675,7 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 
 | 部分 | 大小 |
 | --- | --- |
-| 去掉注释的模板 | 约 4.5 KB |
+| 去掉注释的模板 | 约 4.6 KB |
 | 应用名、根目录、文件名、制品名、版本等短的值，都取允许的最大长度 | 约 1.0 KB |
 | `curl` 的配置（地址和请求头），Base64 之后 | 2048 字节的原文是 2732 字节 |
 | 部署脚本，Base64 之后 | 2048 字节的原文是 2732 字节 |
@@ -661,8 +683,8 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 - 启动时试算一次：部署脚本取 `max-script-bytes` 那么大，`curl` 的配置用 2048 字节的占位
   内容，其余的值取允许的最大长度，渲染之后超过上限就启动失败。所以创建流水线时只需要检查
   `max-script-bytes`。
-- 按附录 A 的模板，部署脚本最多可以有 3000 字节左右。默认的 `max-script-bytes`（2048）
-  留了大约 1.3 KB 的余量，模板以后变长一些也不必调整。
+- 按附录 A 的模板，部署脚本最多可以有 2970 字节左右。默认的 `max-script-bytes`（2048）
+  留了大约 1.2 KB 的余量，模板以后变长一些也不必调整。
 - 执行时按真实的值再算一次，超过上限时以 `VOLCANO_COMMAND_TOO_LARGE` 失败，不发送命令。
   只有预签名地址异常地长（`curl` 的配置超过 2048 字节）才会走到这里。
 
@@ -675,7 +697,7 @@ Firefly 检查不了第 1 条：开关关闭时 `RunCommand` 返回什么错误�
 | `CommandContent` | Base64 编码的 Bootstrap |
 | `InstanceIds.1` | 配置里的 `instanceId` |
 | `InvocationName` | `firefly-` 加 32 个十六进制字符，共 40 个字符 |
-| `InvocationDescription` | `Firefly deploy: pipelineBuild=<id> jobBuild=<id> app=<appName>` |
+| `InvocationDescription` | `Firefly deploy: pipelineBuild=<id> jobBuild=<id> attempt=<n> app=<appName>`，上限是 256 个字符 |
 | `Username` | 配置里的 `runAs` |
 | `Timeout` | 配置里的 `timeoutSeconds`；超过当前的 `max-timeout` 时取 `max-timeout` |
 
@@ -787,7 +809,7 @@ CREATE TABLE `firefly`.`volcano_deploy_build`
     `invoked_at`            DATETIME(6)   NULL,
     `finished_at`           DATETIME(6)   NULL,
     PRIMARY KEY (`id`),
-    UNIQUE INDEX `uidx_volcano_deploy_build_job` (`job_build_id`),
+    UNIQUE INDEX `uidx_volcano_deploy_build_job` (`job_build_id`, `execution_attempt`),
     UNIQUE INDEX `uidx_volcano_deploy_build_invocation` (`invocation_name`),
     INDEX `idx_volcano_deploy_build_pipeline` (`pipeline_build_id`),
     INDEX `idx_volcano_deploy_build_plugin` (`plugin_id`)
@@ -797,7 +819,8 @@ CREATE TABLE `firefly`.`volcano_deploy_build`
 | 列 | 说明 |
 | --- | --- |
 | `plugin_id` | `volcano_deploy_config.id` |
-| `pipeline_build_id` | 建单时写入；用来取制品快照、按构建查询部署结果、判断能否重试 |
+| `job_build_id`、`execution_attempt` | 哪个部署 Job 的第几次尝试：建单时是 0，重试构建时是构建新的 `execution_attempt`。写入之后不变 |
+| `pipeline_build_id` | 用来取制品快照、按构建查询部署结果 |
 | `volcano_deploy_status` | 框架状态，含义和写法与 `text_plugin_build.text_plugin_status` 相同 |
 | `phase`、`result` | Runner 自己的进度和结论，见 10.1 |
 | `invocation_name` | 发送命令之前写入；`NULL` 表示还没有尝试发送 |
@@ -812,9 +835,10 @@ CREATE TABLE `firefly`.`volcano_deploy_build`
 - 制品信息不复制到这张表里：同一次构建的制品快照在 `artifact_trigger` 里，按
   `pipeline_build_id` 取。
 - 表里不保存命令正文和预签名地址。
-- 这张表在建单时插入一次，之后只用按列的 `UPDATE` 语句修改（见 10.1）。
-- 因为不支持重试，一个 Job Build 只有一行，`execution_attempt` 目前总是 0；保留这一列是
-  为了沿用框架按尝试次数更新状态的写法。
+- 一个部署 Job 每次尝试一行，`execution_attempt` 最大的那一行是当前的。重试构建时插入新的
+  一行，不重置旧的：上一次的 `invocation_name`、错误和输出要留着核对，上一次尝试的迟到写入
+  也不会落到新的一行上（见 10.7）。
+- 每一行只插入一次，之后只用按列的 `UPDATE` 语句修改（见 10.1）。
 
 ### 9.3 脚本
 
@@ -831,7 +855,7 @@ CREATE TABLE `firefly`.`volcano_deploy_build`
 
 | 列 | 取值 | 谁来写 |
 | --- | --- | --- |
-| `volcano_deploy_status` | `PENDING` → `RUNNING` → `SUCCESS` / `FAILURE` | 框架：`savePluginBuild()`、`startPluginBuild()`、`updatePluginBuild()`，都在消息事务里 |
+| `volcano_deploy_status` | `PENDING` → `RUNNING` → `SUCCESS` / `FAILURE` | 框架：建单和重试构建时插入 `PENDING`，之后由 `startPluginBuild()` 和 `updatePluginBuild()` 在消息事务里更新 |
 | `phase` + `result` | `PENDING` → `DISPATCHING` → `INVOKED` → `FINISHED`，结论是 `SUCCESS` 或 `FAILURE` | 只有 Runner，在事务之外用各自提交的短事务写 |
 
 `phase` 的含义：
@@ -861,8 +885,8 @@ CREATE TABLE `firefly`.`volcano_deploy_build`
    已经把记录往前推了，或者自己上一次的写入其实已经提交，只是没有收到应答。`phase` 只向前
    走，所以这样的回头最多三次。条件不成立就不写，一次执行因此不会覆盖另一次执行写下的更
    靠后的状态：还在准备阶段的执行，不会把已经是 `INVOKED` 的记录改成"准备失败"。
-2. **这张表在建单时插入一次，之后只用按列的 `UPDATE` 语句修改，不通过实体的 `save()`
-   写回。** 框架那一侧的 `startPluginBuild()` 和 `updatePluginBuild()` 也一样，只改
+2. **每一行只插入一次，之后只用按列的 `UPDATE` 语句修改，不通过实体的 `save()` 写回。**
+   框架那一侧的 `startPluginBuild()` 和 `updatePluginBuild()` 也一样，只改
    `volcano_deploy_status` 这一列。`save()` 会把读到的整行写回去，可能把另一次执行刚写入
    的 `phase` 和 `invocation_name` 冲掉，"命令最多发送一次"就不成立了。
 3. **框架状态只会被写成 Runner 已经写下的结论。**
@@ -981,6 +1005,9 @@ CREATE TABLE `firefly`.`volcano_deploy_build`
 
 ### 10.5 中断后的恢复
 
+本节说的是部署的结果还没有记到 Job 上、构建停在 `RUNNING` 时怎样接着处理，属于同一次
+尝试。部署已经失败、构建是 `FAILURE` 时要重试构建，见 10.7。
+
 Runner 再次进入，都是因为 Job RUNNING 消息被重新处理：`MessageCenter.startJob()` 发现
 Job 已经是同一次尝试的 `RUNNING`，会再次调用 `startPluginBuild()` 并重新运行 Plugin。
 Inbox 没有自动重试，所以每一次都是人工触发的。有三种起因：
@@ -1015,7 +1042,7 @@ Inbox 没有自动重试，所以每一次都是人工触发的。有三种起�
 3. 用 `POST /admin/kafka-messages/JOB/{messageUUID}/retry` 重新处理。Runner 会接着等待
    原来的那条命令，不会再发一次。
 
-重试接口的两个特点：
+重试消息的接口有两个特点：
 
 - 它在处理请求的线程上同步执行整个处理过程，所以这次调用要到部署结束才返回，最长约
   9 分钟。调用方或者中间的代理先超时，不影响服务端继续处理。这样运行的 Runner 不占用
@@ -1044,7 +1071,60 @@ Inbox 没有自动重试，所以每一次都是人工触发的。有三种起�
   它不是完整的保证：同一批消息里有很多条要等名额时，仍然可能超过。
 - 同时进行的部署达到 24 个时，所有流水线的消息处理都会停下来，直到有部署结束。第一版
   不处理这种情况（见 20.2）。
-- 通过重试接口恢复的部署在处理请求的线程上运行，不占用名额（见 10.5）。
+- 通过重试消息恢复的部署在处理请求的线程上运行，不占用名额（见 10.5）。重试构建之后的
+  部署走消息流，与第一次执行一样占用一个名额。
+
+### 10.7 重试构建
+
+重试构建开始新的一次尝试，与 10.5 的重试消息是两回事：
+
+| | 重试消息（10.5） | 重试构建 |
+| --- | --- | --- |
+| 接口 | `POST /admin/kafka-messages/JOB/{messageUUID}/retry` | `POST /pipeline-builds/{pipelineBuildID}/retry` |
+| 什么时候用 | 部署的结果还没有记到 Job 上，构建停在 `RUNNING` | 部署已经失败，构建是 `FAILURE` |
+| 部署记录 | 接着用原来的那一条 | 插入新的一条 |
+| 命令 | 不重发 | 发送一条新的 |
+| 接口什么时候返回 | 部署结束之后 | 立即；部署在消息流里进行 |
+
+`retryPipeline()` 在一个事务里完成下面几步，只有第 3 步需要改动：
+
+1. 构建从 `FAILURE` 改成 `RUNNING`，`execution_attempt` 加 1。这是带条件的更新：同时来几个
+   重试请求时只有一个成功，其余的返回 `409`。
+2. 没有成功的 Stage 和 Job 改回 `PENDING`，写入新的 `execution_attempt`；已经成功的不动。
+3. 对每个改回 `PENDING` 的 Job，调用它的 Plugin 的 `prepareRetry()`（见第 11 节）。部署
+   Job 在这里插入一条新的部署记录：`execution_attempt` 是新的值，两个状态都是 `PENDING`，
+   `plugin_id` 和 `pipeline_build_id` 与上一条相同。
+4. 写入第一个要执行的 Stage 的消息。
+
+事务提交之后，部署 Job 与第一次执行时一样，走 10.2 的完整流程。
+
+两次尝试互不影响：
+
+- 构建成为 `FAILURE` 时已经没有 Job 在运行，所以上一条部署记录要么是 `FINISHED`，要么是
+  `PENDING`（那一次没有轮到它）。`prepareRetry()` 仍然核对一遍，看到 `DISPATCHING` 或
+  `INVOKED` 就抛出异常，整个重试回滚。
+- Runner 按部署记录的 ID 读写。上一次尝试即使还有没退出的执行（见 10.5 的最后一段），它改
+  的也是旧的那一条。
+- 上一次尝试的消息带着旧的 `executionAttempt`，按现有的规则改不了新一次尝试的状态。
+
+上一次的命令却可能还在。上一次以 `VOLCANO_DISPATCH_UNKNOWN`、`VOLCANO_DEPLOY_RESULT_UNKNOWN`
+或 `VOLCANO_DEPLOY_COMMAND_TIMEOUT` 结束时，命令可能还在云助手里排队，部署脚本也可能还在
+目标机上执行。重试不查证、不等待，也不停止它：
+
+- 它还在执行：新的命令拿不到部署锁，这次尝试以 `VOLCANO_DEPLOY_LOCKED` 失败，过一会儿再
+  重试。
+- 它比新的命令晚开始：撞上时它自己拿不到锁，直接退出；错开时同一个制品会再部署一遍。它的
+  下载地址过期之后（默认 10 分钟）就不会了，那时它会下载失败，`current` 不变。
+
+重试之前先看上一次失败的原因：
+
+| 上一次失败的原因 | 怎么做 |
+| --- | --- |
+| 制品：`ARTIFACT_OVERWRITTEN`、`VOLCANO_DEPLOY_ARTIFACT_MISSING` | 重试没有用，制品快照不会变。重新执行流水线 |
+| 流水线配置：部署脚本有错、`timeoutSeconds` 太短、实例填错 | 重试没有用，流水线配置不能修改。新建流水线 |
+| 结果未知：`VOLCANO_DISPATCH_UNKNOWN`、`VOLCANO_DEPLOY_RESULT_UNKNOWN` | 可以直接重试，代价是部署脚本可能多执行一次。想先确认，就拿部署记录里的 `invocation_name` 到云助手核对 |
+| `VOLCANO_DEPLOY_LOCKED` | 等目标机上正在进行的部署结束 |
+| 其他，例如目标机缺少命令、磁盘满、应用启动失败 | 排除原因之后重试 |
 
 ## 11. Plugin 接入
 
@@ -1070,15 +1150,21 @@ Inbox 没有自动重试，所以每一次都是人工触发的。有三种起�
    为空或者不是 JSON 对象时，由 `VolcanoDeployPluginConfig` 按
    `400 VOLCANO_DEPLOY_CONFIG_INVALID` 拒绝。本文不改动这个校验本身。
 4. `JobBuildContext` 增加 `pipelineBuildID`，`buildPipeline()` 建单时填上。`TEXT` 不用它。
-5. `IPluginBuild` 增加重试前的检查，默认什么都不做：
+5. `IPluginBuild` 增加重试构建时的准备，由每种 Plugin 自己实现，没有默认实现：
 
    ```java
-   default void assertRetryAllowed(Long pipelineBuildID) {
-   }
+   /**
+    * 在 retryPipeline() 的事务里，为这个 Job 的新一次尝试准备 Plugin 构建。调用时这个 Job
+    * 没有成功，也没有在运行。不能调用远程接口。
+    */
+   void prepareRetry(Long jobBuildID, Integer executionAttempt);
    ```
 
-   `PipelineBuildServiceImpl` 注入 `List<IPluginBuild>`，`retryPipeline()` 在
-   `claimRetry()` 之前逐个调用。
+   `retryPipeline()` 现在直接用 `ITextPluginBuildDao` 重置 `TEXT` 的记录，不认识别的 Plugin，
+   含部署 Job 的构建重试之后会在 `startPluginBuild()` 处失败。改成按 Job 配置里的
+   `pluginType` 取得对应的 `IPluginBuild` 再调用 `prepareRetry()`，取法与
+   `MessageCenter.startJob()` 相同。`TEXT` 的实现就是现在的那几行重置，移到
+   `TextPluginBuildServiceImpl`，行为不变。
 6. `application.yaml` 增加 `firefly.volcano.*`，`spring.config.import` 增加
    `optional:file:./firefly-volcano-secret.yaml`；`.gitignore` 增加
    `firefly-volcano-secret.yaml`；仓库根目录增加 `firefly-volcano-secret.example.yaml`。
@@ -1086,9 +1172,11 @@ Inbox 没有自动重试，所以每一次都是人工触发的。有三种起�
    （见 4.2）。
 8. `ArtifactDeliveryService` 的类注释还写着"按 `job_build → stage_build → pipeline_build`
    取得 `pipelineBuildID`"，改成与 7.1 一致。
-9. 两个现有的测试类用 `@InjectMocks` 构造被测对象，新增的依赖要在测试里补上，否则对应的
-   字段是空的：`PipelineConfigControllerTests`（`PluginConfigPreparer`）和
-   `PipelineBuildRetryTests`（`List<IPluginBuild>`）。
+9. 两个现有的测试类要跟着改：
+   - `PipelineConfigControllerTests` 用 `@InjectMocks` 构造被测对象，要补上
+     `PluginConfigPreparer`，否则对应的字段是空的；
+   - `PipelineBuildRetryTests` 直接核对 `TextPluginBuild` 的字段，改成核对 `prepareRetry()`
+     的调用；重置本身的测试移到 `TextPluginBuildServiceImplTests`。
 
 `MessageCenter`、`PluginExecutor`、`KafkaMessageProcessingCoordinator` 和消息类型都不改。
 
@@ -1117,10 +1205,11 @@ Inbox 没有自动重试，所以每一次都是人工触发的。有三种起�
 | 方法 | 做法 |
 | --- | --- |
 | `savePluginBuild()` | 插入部署记录：`volcano_deploy_status = PENDING`、`phase = PENDING`，带上 `pipeline_build_id`。不读取制品快照：这时 `artifact_trigger` 还没有写入 |
+| `getPluginBuildIDByJobBuildID()` | 返回这个 Job 当前的部署记录的 ID，也就是 `execution_attempt` 最大的那一条 |
 | `startPluginBuild()` | 要求在调用方的事务里；把 `volcano_deploy_status` 改成 `RUNNING`，对同一次尝试重复调用也成功；不调用任何远程接口 |
 | `updatePluginBuild()` | 把 `volcano_deploy_status` 改成终态，条件是部署记录已经是 `FINISHED` 并且 `result` 相同（10.1）；更新不到行时返回 `false` |
 | `triggerPluginBuild()` | 先核对部署记录已经是 `FINISHED` 并且 `result` 与传入的状态相同，不是就抛出 `IllegalStateException`（10.1）；然后与 `TEXT` 相同，组装 `TriggerPluginMessage` |
-| `assertRetryAllowed()` | 这次构建有部署记录时抛出 `409 VOLCANO_DEPLOY_RETRY_UNSUPPORTED` |
+| `prepareRetry()` | 读取当前的部署记录，`phase` 不是 `PENDING` 或 `FINISHED` 时抛出 `IllegalStateException`；插入新的一次尝试的记录（10.7） |
 
 这些方法对部署记录的修改都是按列的 `UPDATE`（10.1）。
 
@@ -1171,8 +1260,9 @@ Inbox 没有自动重试，所以每一次都是人工触发的。有三种起�
 ### 12.2 执行和重试
 
 - `POST /manual_trigger/pipeline` 不变，`triggerInput` 里选择制品（制品库文档 9.4）。
-- `POST /pipeline-builds/{pipelineBuildID}/retry`：构建里有部署 Job 时返回
-  `409 VOLCANO_DEPLOY_RETRY_UNSUPPORTED`，不改动任何状态。
+- `POST /pipeline-builds/{pipelineBuildID}/retry` 不变，含部署 Job 的构建也可以重试（见
+  10.7）。构建不是 `FAILURE` 时返回 `409`。重试的事务提交之后就返回，不等部署结束，响应是
+  构建的 ID 和新的 `executionAttempt`。
 
 ### 12.3 查询部署结果
 
@@ -1186,6 +1276,7 @@ GET /pipeline-builds/{pipelineBuildID}/deployments
 {
   "pipelineBuildId": 5001,
   "pipelineBuildStatus": "FAILURE",
+  "executionAttempt": 0,
   "artifact": {
     "repositoryName": "backend-release",
     "artifactName": "order-service-1.8.2.jar",
@@ -1198,6 +1289,7 @@ GET /pipeline-builds/{pipelineBuildID}/deployments
     {
       "jobBuildId": 7003,
       "jobName": "deploy-to-ecs",
+      "executionAttempt": 0,
       "instanceId": "i-ycexample0000000000",
       "appName": "order-service",
       "phase": "FINISHED",
@@ -1221,6 +1313,10 @@ GET /pipeline-builds/{pipelineBuildID}/deployments
 
 - 这次构建没有部署记录时（构建不存在，或者流水线里没有部署 Job），返回
   `404 VOLCANO_DEPLOYMENT_NOT_FOUND`。
+- 每个部署 Job 每次尝试一条，按 `jobBuildId` 从小到大、`executionAttempt` 从大到小排列，
+  所以每个 Job 的第一条是当前的。旧的尝试里 `phase` 是 `PENDING`，说明那一次没有轮到它。
+- 顶层的 `executionAttempt` 是构建当前的尝试。已经成功的部署不再产生新的记录，所以它的
+  `executionAttempt` 可能比顶层的小。
 - `result` 在 `phase` 不是 `FINISHED` 时为空字符串。
 - `providerErrorCode`、`providerErrorMessage` 和 `providerRequestId` 是火山返回的原始信息
   （9.2），没有时为空字符串。`RunCommand` 被拒绝时，原因就在这里。
@@ -1329,7 +1425,6 @@ ecs:DescribeCloudAssistantStatus
 | `VOLCANO_INSTANCE_NOT_FOUND` | 400 | 在配置的地域里查不到这台实例的云助手信息 |
 | `VOLCANO_INSTANCE_NOT_SUPPORTED` | 400 | 实例不是 Linux |
 | `VOLCANO_AGENT_NOT_RUNNING` | 409 | 实例上的云助手 Agent 不是 `Running` |
-| `VOLCANO_DEPLOY_RETRY_UNSUPPORTED` | 409 | 含部署 Job 的构建不能重试 |
 | `VOLCANO_DEPLOYMENT_NOT_FOUND` | 404 | 这次构建没有部署记录 |
 | `VOLCANO_API_FAILED` | 502 | 调用火山 OpenAPI 失败 |
 | `VOLCANO_NOT_CONFIGURED` | 503 | 没有配置 ECS 凭据 |
@@ -1350,16 +1445,16 @@ ecs:DescribeCloudAssistantStatus
 | `VOLCANO_DEPLOY_DELIVERY_TIMEOUT` | 是 | 命令没有送达实例 |
 | `VOLCANO_DEPLOY_COMMAND_TIMEOUT` | 是 | 命令超过 `timeoutSeconds`，被强制终止 |
 | `VOLCANO_DEPLOY_COMMAND_FAILED` | 是 | 命令失败，没有可用的退出码 |
-| `VOLCANO_DEPLOY_LOCKED` | 是 | 目标机上同一个应用已有部署在进行 |
+| `VOLCANO_DEPLOY_LOCKED` | 是 | 目标机上同一个应用已有部署在进行，包括上一次尝试留下的 |
 | `VOLCANO_DEPLOY_TOOL_MISSING` | 是 | 目标机缺少必需的命令 |
 | `VOLCANO_DEPLOY_DOWNLOAD_FAILED` | 是 | 目标机下载制品失败 |
 | `VOLCANO_DEPLOY_VERIFY_FAILED` | 是 | 下载的内容与制品快照不一致 |
 | `VOLCANO_DEPLOY_PREPARE_FAILED` | 是 | 目标机上创建目录、解压、放置或切换失败 |
 | `VOLCANO_DEPLOY_SCRIPT_FAILED` | 是 | 部署脚本返回了非 0 的退出码 |
 
-- 部署失败时 Job 是 `FAILURE`，流水线随之失败。`VOLCANO_DISPATCH_UNKNOWN` 和
-  `VOLCANO_DEPLOY_RESULT_UNKNOWN` 这两种，流水线是失败的，但目标机上可能已经部署成功，
-  需要人工核对。
+- 部署失败时 Job 是 `FAILURE`，流水线随之失败，可以重试构建；哪些失败重试有用见 10.7。
+- `VOLCANO_DISPATCH_UNKNOWN` 和 `VOLCANO_DEPLOY_RESULT_UNKNOWN` 这两种，流水线是失败的，但
+  目标机上可能已经部署成功，需要人工核对。
 - "命令是否发出"为"否"的失败，目标机没有任何变化。
 - Runner 得不出结论时（10.2）没有错误码：部署记录保持原样，Job 保持 `RUNNING`，原因在
   Job RUNNING 消息的 `lastError` 里（10.5）。
@@ -1410,7 +1505,19 @@ ecs:DescribeCloudAssistantStatus
   `triggerPluginBuild()` 抛出异常，Job RUNNING 消息成为 `FAILURE`，Job 保持 `RUNNING`；
   重试这条消息之后，Job 的状态与部署记录一致。
 - `updatePluginBuild()` 只在部署记录是 `FINISHED` 并且 `result` 相同时更新。
-- 重试：含部署 Job 的构建返回 `409`，构建状态不变；只有 `TEXT` Job 的构建照常重试。
+- 重试构建：
+  - 部署失败之后重试：多出一条 `execution_attempt = 1` 的部署记录，旧的记录不变；
+    `RunCommand` 再被调用一次，用的是新的 `invocation_name` 和同一份制品快照；部署成功之后
+    Job、Stage、Pipeline 依次成功；
+  - 部署成功、别的 Job 失败之后重试：不新增部署记录，不发送命令；
+  - 上一次没有轮到部署 Job：重试之后照常部署；
+  - 上一次以 `VOLCANO_DISPATCH_UNKNOWN` 或 `VOLCANO_DEPLOY_RESULT_UNKNOWN` 失败：直接发送
+    新的命令，不查询上一次的命令；
+  - 所选的 SNAPSHOT 已经被覆盖：重试仍然以 `ARTIFACT_OVERWRITTEN` 失败；
+  - 当前的部署记录是 `DISPATCHING` 或 `INVOKED`：重试整体回滚，构建仍然是 `FAILURE`；
+  - 重试之后再写旧的部署记录，或者重新处理旧的 Job 消息：新的记录不受影响；
+  - 同时重试两次：只有一次成功，只多出一条部署记录；
+  - 只有 `TEXT` Job 的构建照常重试，行为与现在相同。
 - 查询部署结果的接口；响应和日志里没有预签名地址。
 - 没有凭据时应用可以启动，原有的测试不受影响。
 
@@ -1431,6 +1538,9 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
   退出码退出（210）；
 - 保留个数：多次部署之后只剩最近的几个发布和日志；
 - 部署脚本启动的后台进程不拖住 Bootstrap，也不占着锁；
+- Bootstrap 被单独终止而部署脚本还在执行：脚本结束之前新的部署以 201 退出，结束之后恢复
+  正常；脚本一直不结束时，到了时间上限锁也会放开；整个进程组一起被终止时锁立刻放开；
+- 部署脚本超过时间上限（124）；
 - 停住不动的下载在超时之后以 203 结束，不留下发布目录和日志，也不占着锁；
 - 应用名是 `..`、目标文件名带 `/` 或者为空（205），并且没有创建任何目录；
 - 切换失败之后不留下临时链接；
@@ -1448,8 +1558,10 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
 4. 部署脚本失败、命令超时、目标机缺少 `unzip`、制品被覆盖，各得到预期的错误码。
 5. 部署进行中重启流水线服务，按 10.5 的步骤恢复，目标机上只有一次部署。恢复的过程中再停止
    一次服务，之后仍然可以接着恢复。
-6. 第 14 节的四个权限够用；去掉其中一个时得到明确的错误。
-7. 20.3 里列出的没有核实的事项，逐条确认或者修正本文。
+6. 部署脚本失败之后修好目标机，重试构建，部署成功，两次尝试各有一条部署记录。命令超时之后
+   马上重试，得到 `VOLCANO_DEPLOY_LOCKED` 或者部署成功，两份部署脚本没有同时执行。
+7. 第 14 节的四个权限够用；去掉其中一个时得到明确的错误。
+8. 20.3 里列出的没有核实的事项，逐条确认或者修正本文。
 
 ## 17. 兼容与迁移
 
@@ -1463,8 +1575,9 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
 - 已有环境执行一次 `v5_volcano_deploy.sql`。没有数据需要迁移。
 - 配置是新增的：没有 `firefly-volcano-secret.yaml` 时流水线服务照常启动（第 6 节）。
 - 旧方案没有实现过，没有需要清理的代码和数据。
-- README 的文档索引仍然按旧方案描述本文（"计划中的 `firefly-volcano` 模块"），实现时
-  一并更新。
+- README 有两处在实现时要一并更新：文档索引仍然按旧方案描述本文（"计划中的
+  `firefly-volcano` 模块"）；"失败 Pipeline 重试"一节说重试沿用原来的 Plugin Build 记录，
+  而部署 Job 每次尝试有一条新的记录。
 - 是否删除旧的 `VOLCANO` 触发源另行决定，不在本文范围内。
 
 ## 18. 实施顺序
@@ -1479,7 +1592,8 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
 4. `VolcanoDeployConfigParser`；`IPluginConfig.validateBeforeCreate()`、
    `PluginConfigPreparer`；`PluginType.VOLCANO_DEPLOY` 和 `VolcanoDeployPluginConfig`。
 5. Bootstrap 模板、`BootstrapRenderer`、`OutputSanitizer` 和脚本测试。
-6. `VolcanoDeployPluginBuild`；`JobBuildContext.pipelineBuildID`；重试前的检查。
+6. `IPluginBuild.prepareRetry()`：先把 `TEXT` 的重置移过去，确认行为不变；然后是
+   `VolcanoDeployPluginBuild` 和 `JobBuildContext.pipelineBuildID`。
 7. `VolcanoDeployRunner`。
 8. 查询部署结果的接口和异常处理。
 9. 单元测试、集成测试；在真实的实例上联调（16.4）。
@@ -1499,7 +1613,8 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
 - 不确定命令是否发出、或者拿不到结果时，部署以专门的错误码失败，不会被记成成功。
 - 部署记录里的结论与 Job 的状态一致。Runner 得不出结论时 Job 保持 `RUNNING`，人工重试
   消息之后接着处理，不会被记成失败或成功。
-- 含部署 Job 的构建不能重试。
+- 失败的构建可以重试：没有成功的部署 Job 用同一个制品重新部署，已经成功的不重复部署，每次
+  尝试的部署记录都能查到。同一台机器上同一个应用的两份部署脚本不会同时执行。
 - 等待部署期间不持有数据库事务和连接。
 - ECS 的 AK/SK 只在不提交的配置文件里；预签名地址不出现在流水线服务的日志、数据库、
   Kafka 和接口响应里。
@@ -1517,16 +1632,14 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
    要把流水线服务放在受控的网络里。
 2. **实例白名单是否必填。** 本文是可选的，为空表示不限制。在没有鉴权、也没有核实 IAM
    能否限制到实例之前，建议配置它；是否改成"不配置就不允许部署"待定。
-3. **不支持重试**（2.6）。要支持的话，需要通用的 Plugin Build 重置和按尝试次数保留的
-   部署记录。折中的做法是只允许重试"命令还没有发出"的构建，它同样需要重置部署记录。
-4. **目录由应用名决定**（2.8），不接受任意的部署路径。
-5. **部署脚本失败后 `current` 指回上一个发布**（8.4），但不重新执行脚本。另一种做法是
+3. **目录由应用名决定**（2.8），不接受任意的部署路径。
+4. **部署脚本失败后 `current` 指回上一个发布**（8.4），但不重新执行脚本。另一种做法是
    保持指向新的发布目录。
-6. **命令超时的上限是 480 秒**（10.6）。更长的部署需要先解决处理名额的占用问题。
-7. **创建流水线时调用火山接口校验实例**（8.2）。好处是填错实例 ID 马上能发现，代价是
+5. **命令超时的上限是 480 秒**（10.6）。更长的部署需要先解决处理名额的占用问题。
+6. **创建流水线时调用火山接口校验实例**（8.2）。好处是填错实例 ID 马上能发现，代价是
    火山接口不可用时不能创建部署流水线。
-8. **使用官方 SDK**（4.2）。它在 Java 25 上不可用时改成自己签名调用。
-9. **Runner 得不出结论时不把 Job 记成失败**（10.1），而是让 Job RUNNING 消息失败，等人工
+7. **使用官方 SDK**（4.2）。它在 Java 25 上不可用时改成自己签名调用。
+8. **Runner 得不出结论时不把 Job 记成失败**（10.1），而是让 Job RUNNING 消息失败，等人工
    重试。好处是部署记录不会与实际情况不符；代价是这样的构建会停在 `RUNNING`，直到有人
    处理。另一种做法是直接记成失败。
 
@@ -1535,9 +1648,14 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
 - **部署占用处理名额**（10.6）。同时进行的部署达到 24 个时，所有流水线都会停下来等待。
   彻底的办法是把等待改成不占名额的异步轮询，需要定时任务和新的状态推进方式。
 - **服务重启之后，以及 Runner 得不出结论时，需要人工恢复**（10.5）。Inbox 没有自动重试，
-  这是现有框架的限制。恢复之前构建停在 `RUNNING`；用来恢复的重试接口要到部署结束才返回。
+  这是现有框架的限制。恢复之前构建停在 `RUNNING`，不能重试构建；用来恢复的重试消息接口要到
+  部署结束才返回。
 - **有两种失败不代表目标机没有变化**：`VOLCANO_DISPATCH_UNKNOWN` 和
   `VOLCANO_DEPLOY_RESULT_UNKNOWN`（第 15 节）。
+- **重试旧的构建可能把目标机换回旧版本。** 重试部署的是那次构建当初选的制品。它失败之后，
+  别的构建可能已经在同一台机器上部署了更新的版本，Firefly 不检查这一点。
+- **失败的部署也会留下发布目录**，到下一次部署成功时才清理，并且计入保留个数。反复重试会
+  占用磁盘，也会把更早的可用版本挤出保留的范围。
 - **预签名地址在云助手的执行记录里可见。** 有 `ecs:DescribeInvocations` 权限的人可以在
   60 天内读到命令正文，其中有 Base64 编码的地址。地址默认 10 分钟后失效，只能下载那一个
   制品。
@@ -1562,7 +1680,8 @@ Testcontainers 在一个 Linux 容器里执行渲染之后的脚本，制品由�
 5. `Output` 的 16 KB 上限按 Base64 编码之前还是之后计算，超过时保留开头还是结尾，是否
    包含标准错误。Bootstrap 已经把标准错误并入标准输出，并且只打印日志末尾的 8 KB。
 6. 命令超时时 Agent 用什么方式终止进程，是否连同子进程；`nohup … &` 启动的进程在命令
-   结束之后是否存活。Bootstrap 给下载设了时间上限，子进程没有被终止时也不会一直占着锁。
+   结束之后是否存活。Bootstrap 按"子进程可能还活着"设计：下载和部署脚本都有时间上限，
+   不会一直占着锁；部署脚本还在执行时锁不放开。
 7. `DescribeCloudAssistantStatus` 对不存在的实例和没有安装 Agent 的实例返回什么；
    `OSType` 的取值。
 8. `RunCommand` 之后多久能在 `DescribeInvocations` 里按名称查到新的记录。
@@ -1603,7 +1722,7 @@ KEEP_RELEASES='@KEEP_RELEASES@'
 TIMEOUT_SECONDS='@TIMEOUT_SECONDS@'
 
 # 1. 检查工具
-tools="base64 curl sha256sum flock wc readlink tail"
+tools="base64 curl sha256sum flock wc readlink tail timeout"
 case "$HANDLING" in
   TAR_GZ) tools="$tools tar gzip" ;;
   ZIP) tools="$tools unzip" ;;
@@ -1686,7 +1805,7 @@ PREVIOUS="$(readlink "$APP_DIR/current" 2> /dev/null || true)"
 switch_current "releases/$RELEASE_ID" || fail 205 "cannot switch current"
 RELEASE_READY=1
 
-# 8. 执行部署脚本：工作目录是发布目录，不继承锁的文件描述符
+# 8. 执行部署脚本：工作目录是发布目录
 export FIREFLY_APP_NAME="$APP_NAME"
 export FIREFLY_APP_DIR="$APP_DIR"
 export FIREFLY_RELEASE_DIR="$RELEASE_DIR"
@@ -1697,7 +1816,15 @@ export FIREFLY_ARTIFACT_VERSION="$(b64 '@ARTIFACT_VERSION_B64@')"
 export FIREFLY_ARTIFACT_SHA256="$EXPECTED_SHA256"
 export FIREFLY_PIPELINE_BUILD_ID='@PIPELINE_BUILD_ID@'
 
-(cd "$RELEASE_DIR" && exec /bin/bash "$WORK_DIR/deploy.sh") > "$LOG_FILE" 2>&1 < /dev/null 9>&-
+# 脚本自己不继承锁的文件描述符，拿着锁的是等它结束的子 Shell：Bootstrap 被单独终止时，
+# 锁要到脚本结束才放开。时间上限与第 4 步相同；--foreground 表示不另建进程组，整组被终止
+# 时脚本一起结束
+(
+  cd "$RELEASE_DIR" \
+    && timeout --foreground -k 10 "$TIMEOUT_SECONDS" /bin/bash "$WORK_DIR/deploy.sh" 9>&-
+  # 显式退出，子 Shell 就一定会留下来等，不会被最后一条命令替换
+  exit $?
+) > "$LOG_FILE" 2>&1 < /dev/null
 rc=$?
 tail -c 8192 "$LOG_FILE"
 
