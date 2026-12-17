@@ -74,6 +74,21 @@ public class TextPluginBuildServiceImpl implements IPluginBuild {
         }
     }
 
+    /** 一个 Job 只有一条记录，重试时重置它。 */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void prepareRetry(Long jobBuildID, Integer executionAttempt) {
+        textPluginBuildDao
+            .findByJobBuildID(jobBuildID)
+            .ifPresent(
+                pluginBuild -> {
+                    pluginBuild
+                        .setTextPluginStatus(BuildStatus.PENDING)
+                        .setExecutionAttempt(executionAttempt);
+                    textPluginBuildDao.save(pluginBuild);
+                });
+    }
+
     @Override
     public Boolean updatePluginBuild(Long id, BuildStatus status, Integer executionAttempt) {
         Integer result = textPluginBuildDao.updatePluginBuildStatus(id, status, executionAttempt);
