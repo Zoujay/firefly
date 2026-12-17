@@ -3,7 +3,10 @@ spring:
     name: firefly
 
   config:
-    import: optional:file:.env[.properties]
+    import:
+      - optional:file:.env[.properties]
+      # 部署用的火山 ECS 凭据，不提交到仓库；见 firefly-volcano-secret.example.yaml。
+      - optional:file:./firefly-volcano-secret.yaml
 
   datasource:
     url: ${MYSQL_URL:jdbc:mysql://localhost:3306/firefly}
@@ -95,3 +98,32 @@ firefly:
     trigger:
       # 执行流水线时可以选择的制品数量：只能选最近上传的这么多个。必须是正整数。
       selectable-limit: 100
+  # 部署插件（VOLCANO_DEPLOY）。这些值直接写在这里，不走环境变量；AK/SK 在
+  # firefly-volcano-secret.yaml 里，没有它时服务照常启动，只是不能部署。
+  volcano:
+    # 目标实例所在的地域，也决定 OpenAPI 的域名。
+    region: cn-beijing
+    ecs:
+      # 留空时使用 ecs.<region>.volcengineapi.com。需要走别的域名时填写，格式是 host 或
+      # host:port，不带 https://，总是用 HTTPS 访问。
+      endpoint: ""
+      connect-timeout: 5s
+      read-timeout: 15s
+    deploy:
+      # 目标机上的根目录，应用放在 <root-dir>/<appName> 下面。
+      root-dir: /opt/firefly
+      # 允许部署的实例 ID；为空表示不限制。
+      allowed-instance-ids: []
+      # Job 配置里 timeoutSeconds 的默认值和上限。
+      default-timeout: 300s
+      max-timeout: 480s
+      # 命令超时之外，再多等多久才放弃等待结果。max-timeout 加上它和几个调用的超时，不能超过
+      # 上面的 max.poll.interval.ms，否则启动失败。
+      wait-grace: 60s
+      poll-interval: 3s
+      # 不确定命令是否发出时，按名称查找多久；查询结果连续被拒绝这么久时，提前放弃。
+      dispatch-lookup-window: 30s
+      # 部署脚本的大小上限。调大之后放不进一条命令时，启动失败。
+      max-script-bytes: 2048
+      # 目标机上保留几个发布。
+      keep-releases: 5
