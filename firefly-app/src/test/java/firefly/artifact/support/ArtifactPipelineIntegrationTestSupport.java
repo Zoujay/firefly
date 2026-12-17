@@ -12,10 +12,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import firefly.artifact.dao.ArtifactTriggerConfigDao;
 import firefly.artifact.dao.ArtifactTriggerDao;
+import firefly.constant.PluginType;
+import firefly.constant.TriggerOrigin;
 import firefly.dao.pipelineconfig.IPipelineConfigDao;
 import firefly.service.outbox.OutboxPublisher;
+import firefly.service.pluginbuild.IPluginBuild;
+import firefly.service.pluginconfig.IPluginConfig;
+import firefly.service.pluginparser.PluginServiceParser;
+import firefly.service.triggerorigin.ITriggerOrigin;
+import firefly.service.triggerorigin.OriginCenter;
 import firefly.support.FireflyIntegrationTest;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.params.provider.Arguments;
@@ -34,7 +42,9 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -47,9 +57,12 @@ import java.util.stream.Stream;
  *   <li>N（firefly.artifact.trigger.selectable-limit）在这里设成 7 而不是默认的 100，这样测试能
  *       说明带给制品库服务的确实是配置里的值。
  *   <li>OutboxPublisher 是假的：建单事务照常把事件写进 Outbox，但不会真的发往 Kafka。
- *   <li>所有子类共用一个 Spring 上下文和一个数据库，所以各个测试用随机的 UUID，并且比较的是操作
- *       前后的行数，而不是假设表是空的。子类不能加 {@code @Transactional}：那样会让测试方法包在
- *       事务里，"调用制品库服务时没有事务"就无从验证了。
+ *   <li>没有另加配置的子类共用一个 Spring 上下文和一个数据库，所以各个测试用随机的 UUID，并且比较
+ *       的是操作前后的行数，而不是假设表是空的。子类不能加 {@code @Transactional}：那样会让测试方法
+ *       包在事务里，"调用制品库服务时没有事务"就无从验证了。
+ *   <li>PluginServiceParser 和 OriginCenter 的注册表是静态的，里面放的是最后一个启动的 Spring
+ *       上下文的 Bean，而每个上下文连接的是各自的数据库。这里用到的可能是更早启动的上下文，所以
+ *       每个测试之前换成它的 Bean，测试之后再换回去。
  * </ul>
  */
 @FireflyIntegrationTest
@@ -84,12 +97,45 @@ public abstract class ArtifactPipelineIntegrationTestSupport {
     @Autowired
     protected ArtifactTriggerDao artifactTriggerDao;
 
+    @Autowired
+    private List<IPluginConfig> pluginConfigs;
+
+    @Autowired
+    private List<IPluginBuild> pluginBuilds;
+
+    @Autowired
+    private List<ITriggerOrigin> triggerOrigins;
+
     @MockitoBean
     protected OutboxPublisher outboxPublisher;
+
+    private final Map<PluginType, IPluginConfig> previousPluginConfigs = new HashMap<>();
+    private final Map<PluginType, IPluginBuild> previousPluginBuilds = new HashMap<>();
+    private final Map<TriggerOrigin, ITriggerOrigin> previousTriggerOrigins = new HashMap<>();
 
     @BeforeEach
     protected void resetArtifactService() {
         artifactService.reset();
+    }
+
+    @BeforeEach
+    void useTheBeansOfThisContext() {
+        previousPluginConfigs.putAll(PluginServiceParser.PLUGIN_MAP);
+        previousPluginBuilds.putAll(PluginServiceParser.PLUGIN_BUILD_MAP);
+        previousTriggerOrigins.putAll(OriginCenter.TriggerOriginMap);
+        pluginConfigs.forEach(
+            plugin -> PluginServiceParser.PLUGIN_MAP.put(plugin.getPluginType(), plugin));
+        pluginBuilds.forEach(
+            plugin -> PluginServiceParser.PLUGIN_BUILD_MAP.put(plugin.getPluginType(), plugin));
+        triggerOrigins.forEach(
+            origin -> OriginCenter.TriggerOriginMap.put(origin.getTriggerOrigin(), origin));
+    }
+
+    @AfterEach
+    void restoreThePreviousBeans() {
+        PluginServiceParser.PLUGIN_MAP.putAll(previousPluginConfigs);
+        PluginServiceParser.PLUGIN_BUILD_MAP.putAll(previousPluginBuilds);
+        OriginCenter.TriggerOriginMap.putAll(previousTriggerOrigins);
     }
 
     // ---- 创建流水线 ----
