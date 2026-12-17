@@ -12,7 +12,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import firefly.artifact.controller.ArtifactExceptionHandler;
 import firefly.artifact.exception.ArtifactException;
 import firefly.service.pipelineconfig.IPipelineConfigService;
+import firefly.service.pluginconfig.PluginConfigPreparer;
 import firefly.service.triggerorigin.TriggerOriginPreparer;
+import firefly.volcano.controller.VolcanoExceptionHandler;
+import firefly.volcano.exception.VolcanoException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +55,9 @@ class PipelineConfigControllerTests {
     @Mock
     private TriggerOriginPreparer triggerOriginPreparer;
 
+    @Mock
+    private PluginConfigPreparer pluginConfigPreparer;
+
     @InjectMocks
     private PipelineConfigController pipelineConfigController;
 
@@ -62,7 +68,7 @@ class PipelineConfigControllerTests {
         mockMvc =
             MockMvcBuilders.standaloneSetup(pipelineConfigController)
                 .setValidator(validator)
-                .setControllerAdvice(new ArtifactExceptionHandler())
+                .setControllerAdvice(new ArtifactExceptionHandler(), new VolcanoExceptionHandler())
                 .build();
     }
 
@@ -74,14 +80,16 @@ class PipelineConfigControllerTests {
         verify(pipelineConfigService).createPipeline(any());
     }
 
-    /** 触发源的校验可能包含远程调用，必须先于 createPipeline() 的事务。 */
+    /** 触发源和 Plugin 的校验可能包含远程调用，必须先于 createPipeline() 的事务。 */
     @Test
-    void createPipelineValidatesTheTriggerOriginBeforeTheTransaction() throws Exception {
+    void createPipelineValidatesTheOriginAndThePluginsBeforeTheTransaction() throws Exception {
         createPipeline(pipelineRequest("p".repeat(64), stages("s".repeat(64), VALID_JOB_CONFIGS)))
             .andExpect(status().isOk());
 
-        InOrder inOrder = inOrder(triggerOriginPreparer, pipelineConfigService);
+        InOrder inOrder =
+            inOrder(triggerOriginPreparer, pluginConfigPreparer, pipelineConfigService);
         inOrder.verify(triggerOriginPreparer).validateBeforeCreate(any());
+        inOrder.verify(pluginConfigPreparer).validateBeforeCreate(any());
         inOrder.verify(pipelineConfigService).createPipeline(any());
     }
 
@@ -99,6 +107,23 @@ class PipelineConfigControllerTests {
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.code").value("ARTIFACT_REPOSITORY_NOT_FOUND"))
             .andExpect(jsonPath("$.message").value("Artifact repository was not found"));
+
+        verifyNoInteractions(pluginConfigPreparer, pipelineConfigService);
+    }
+
+    @Test
+    void createPipelineIsNotStartedWhenAPluginRejectsItsConfig() throws Exception {
+        doThrow(
+                new VolcanoException(
+                    HttpStatus.CONFLICT, "VOLCANO_AGENT_NOT_RUNNING", "The agent is not Running"))
+            .when(pluginConfigPreparer)
+            .validateBeforeCreate(any());
+
+        createPipeline(pipelineRequest("p".repeat(64), stages("s".repeat(64), VALID_JOB_CONFIGS)))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("VOLCANO_AGENT_NOT_RUNNING"))
+            .andExpect(jsonPath("$.message").value("The agent is not Running"))
+            .andExpect(jsonPath("$.timestamp").exists());
 
         verifyNoInteractions(pipelineConfigService);
     }

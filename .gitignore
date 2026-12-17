@@ -10,6 +10,7 @@ mvnw.cmd
 .env.*
 !.env.example
 firefly-artifact-secret.yaml
+firefly-volcano-secret.yaml
 .DS_Store
 
 ### STS ###

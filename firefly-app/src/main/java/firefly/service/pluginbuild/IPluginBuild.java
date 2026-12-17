@@ -22,6 +22,12 @@ public interface IPluginBuild {
      */
     void startPluginBuild(Long id, Integer executionAttempt);
 
+    /**
+     * 在 retryPipeline() 的事务里，为这个 Job 的新一次尝试准备 Plugin 构建。调用时这个 Job 没有
+     * 成功，也没有在运行。不能调用远程接口。
+     */
+    void prepareRetry(Long jobBuildID, Integer executionAttempt);
+
     Boolean updatePluginBuild(Long id, BuildStatus status, Integer executionAttempt);
 
     TriggerPluginMessage triggerPluginBuild(

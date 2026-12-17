@@ -311,6 +311,52 @@ CREATE TABLE `firefly`.`text_plugin_build`
 );
 
 
+CREATE TABLE `firefly`.`volcano_deploy_config`
+(
+    `id`              BIGINT(20)  NOT NULL AUTO_INCREMENT,
+    `job_config_id`   BIGINT(20)  NOT NULL,
+    `instance_id`     VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    `app_name`        VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    `run_as`          VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    `timeout_seconds` INT         NOT NULL,
+    `deploy_script`   TEXT        NOT NULL,
+    `created_at`      DATETIME(6) NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `uidx_volcano_deploy_config_job` (`job_config_id`)
+);
+
+CREATE TABLE `firefly`.`volcano_deploy_build`
+(
+    `id`                     BIGINT(20)    NOT NULL AUTO_INCREMENT,
+    `plugin_id`              BIGINT(20)    NOT NULL,
+    `job_build_id`           BIGINT(20)    NOT NULL,
+    `pipeline_build_id`      BIGINT(20)    NOT NULL,
+    `volcano_deploy_status`  VARCHAR(64)   NOT NULL,
+    `execution_attempt`      INT           NOT NULL DEFAULT 0,
+    `phase`                  VARCHAR(16)   NOT NULL,
+    `result`                 VARCHAR(16)   NOT NULL DEFAULT '',
+    `invocation_name`        VARCHAR(64)   CHARACTER SET ascii COLLATE ascii_bin NULL,
+    `invocation_id`          VARCHAR(64)   NOT NULL DEFAULT '',
+    `release_id`             VARCHAR(40)   NOT NULL DEFAULT '',
+    `exit_code`              INT           NULL,
+    `error_code`             VARCHAR(64)   NOT NULL DEFAULT '',
+    `error_message`          VARCHAR(1024) NOT NULL DEFAULT '',
+    `provider_error_code`    VARCHAR(128)  NOT NULL DEFAULT '',
+    `provider_error_message` VARCHAR(1024) NOT NULL DEFAULT '',
+    `provider_request_id`    VARCHAR(128)  NOT NULL DEFAULT '',
+    `command_output`         TEXT          NULL,
+    `created_at`             DATETIME(6)   NOT NULL,
+    `dispatch_started_at`    DATETIME(6)   NULL,
+    `invoked_at`             DATETIME(6)   NULL,
+    `finished_at`            DATETIME(6)   NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `uidx_volcano_deploy_build_job` (`job_build_id`, `execution_attempt`),
+    UNIQUE INDEX `uidx_volcano_deploy_build_invocation` (`invocation_name`),
+    INDEX `idx_volcano_deploy_build_pipeline` (`pipeline_build_id`),
+    INDEX `idx_volcano_deploy_build_plugin` (`plugin_id`)
+);
+
+
 
 CREATE TABLE `firefly`.`volcano_engine`
 (

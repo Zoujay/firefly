@@ -5,8 +5,7 @@ import java.util.Optional;
 /**
  * 部署插件取得制品的唯一入口。
  *
- * <p>插件运行时拿到的是 jobBuildID，按 job_build → stage_build → pipeline_build 取得
- * pipelineBuildID 之后再调用这里。
+ * <p>pipelineBuildID 在建单时就写进了部署记录，插件运行时从那里取得，不需要再从 jobBuildID 反查。
  */
 public interface ArtifactDeliveryService {
 

@@ -11,11 +11,9 @@ import firefly.constant.PluginType;
 import firefly.constant.TriggerOrigin;
 import firefly.dao.jobbuild.IJobBuildDao;
 import firefly.dao.pipelinebuild.IPipelineBuildDao;
-import firefly.dao.pluginbuild.ITextPluginBuildDao;
 import firefly.dao.stagebuild.IStageBuildDao;
 import firefly.model.job.JobBuild;
 import firefly.model.pipeline.PipelineBuild;
-import firefly.model.plugin.TextPluginBuild;
 import firefly.model.stage.StageBuild;
 import firefly.service.jobbuild.impl.JobBuildServiceImpl;
 import firefly.service.jobconfig.IJobConfigService;
@@ -52,9 +50,6 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
 
     @Autowired
     private IJobBuildDao jobBuildDao;
-
-    @Autowired
-    private ITextPluginBuildDao textPluginBuildDao;
 
     @Autowired
     private ApplicationEventPublisher applicationEventPublisher;
@@ -168,9 +163,8 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
                     continue;
                 }
                 jobBuild.setJobStatus(BuildStatus.PENDING).setExecutionAttempt(executionAttempt);
-                textPluginBuildDao
-                    .findByJobBuildID(jobBuild.getId())
-                    .ifPresent(pluginBuild -> resetPluginBuild(pluginBuild, executionAttempt));
+                requirePluginBuildService(jobBuild)
+                    .prepareRetry(jobBuild.getId(), executionAttempt);
             }
             jobBuildDao.saveAll(jobBuilds);
         }
@@ -223,6 +217,7 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
                 JobBuildContext jobBuildContext = new JobBuildContext();
                 jobBuildContext
                     .setJobBuildID(jobBuildID)
+                    .setPipelineBuildID(pipelineBuildId)
                     .setJobConfigID(jobConfigID)
                     .setPluginType(pluginType)
                     .setPluginID(pluginID)
@@ -272,8 +267,12 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
         return jobBuildDto;
     }
 
-    private void resetPluginBuild(TextPluginBuild pluginBuild, Integer executionAttempt) {
-        pluginBuild.setTextPluginStatus(BuildStatus.PENDING).setExecutionAttempt(executionAttempt);
-        textPluginBuildDao.save(pluginBuild);
+    private IPluginBuild requirePluginBuildService(JobBuild jobBuild) {
+        PluginType pluginType = jobConfig.getJobConfigByID(jobBuild.getJobID()).getPluginType();
+        IPluginBuild pluginBuildService = PLUGIN_BUILD_MAP.get(pluginType);
+        if (pluginBuildService == null) {
+            throw new IllegalStateException("Unsupported plugin type: " + pluginType);
+        }
+        return pluginBuildService;
     }
 }

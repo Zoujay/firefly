@@ -41,7 +41,7 @@ firefly/
 │       ├── main/resources/
 │       │   ├── application.yaml    # 应用配置
 │       │   ├── v1.sql              # 新环境完整数据库结构
-│       │   └── v2_*.sql、v3_*.sql  # 已有环境的升级脚本
+│       │   └── v2_*.sql … v5_*.sql # 已有环境的升级脚本
 │       └── test/                   # 单元测试和集成测试
 └── firefly-github/
     ├── pom.xml                     # GitHub 协议模块
@@ -148,7 +148,7 @@ PUBLISHING ──人工核对并重置──> FAILED ──人工发布──> P
 `POST /pipeline-builds/{pipelineBuildID}/retry` 只接受状态为 `FAILURE` 的 Pipeline Build，其他状态返回 `409`：
 
 1. 使用条件更新将 Pipeline 从 `FAILURE` 改为 `RUNNING`，同时递增 `execution_attempt`。
-2. 继续使用原 Pipeline、Stage、Job 和 Plugin Build 记录，不生成新的 Pipeline Build。
+2. 继续使用原 Pipeline、Stage、Job 和 Plugin Build 记录，不生成新的 Pipeline Build。`VOLCANO_DEPLOY` 例外：部署 Job 的每次尝试新增一条部署记录，以前的记录保留。
 3. 保留已经成功的 Stage 和 Job，不修改它们的 `execution_attempt`。
 4. 将失败或未完成的节点重置为 `PENDING` 并写入新的执行轮次。
 5. 在同一个事务中写入第一个待执行 Stage 的 Outbox 事件，提交后恢复消息链路。
@@ -268,6 +268,8 @@ docker exec firefly-mysql sh -c \
 | `v1.sql` | 新环境的完整建表脚本，只会在空数据卷第一次初始化时自动执行 |
 | `v2_github_oauth.sql` | 升级没有 GitHub 集成的旧环境：新增 `branch_pattern` 列，并新增或扩展 GitHub 相关的表 |
 | `v3_invalid_kafka_message.sql` | 升级已有环境：新增 `invalid_kafka_message` 表 |
+| `v4_artifact_trigger.sql` | 升级已有环境：新增制品库触发源的 `artifact_trigger_config` 和 `artifact_trigger` 表 |
+| `v5_volcano_deploy.sql` | 升级已有环境：新增部署到火山引擎 ECS 用的 `volcano_deploy_config` 和 `volcano_deploy_build` 表 |
 
 新环境只需要 `v1.sql`。已有环境按版本号顺序手动执行尚未执行过的升级脚本，每个脚本只执行一次；脚本只进不退。
 
@@ -370,6 +372,8 @@ java -jar firefly-app/target/firefly-0.0.1-SNAPSHOT.jar
 - Kafka Producer：`acks: all`、启用幂等生产、最多 5 个未确认请求。
 - HikariCP：最小空闲连接 2，最大连接数 30。
 
+部署到火山引擎 ECS 的配置在 `application.yaml` 的 `firefly.volcano` 下，不使用环境变量。AK/SK 放在运行目录下的 `firefly-volcano-secret.yaml`（从 [`firefly-volcano-secret.example.yaml`](firefly-volcano-secret.example.yaml) 复制，已被 Git 忽略）。没有这个文件时服务照常启动，只是不能创建和执行包含部署 Job 的 Pipeline。各配置项的含义见[部署设计文档](docs/firefly-volcano-tech-design.md)第 13 节。
+
 ### HTTP API
 
 Firefly 没有内置的认证和鉴权。只有 `/api/github/webhooks` 需要对 GitHub 公网开放；其余接口，包括 `/admin/**` 和 GitHub 管理接口，都应由反向代理或部署层的管理员认证保护。
@@ -382,15 +386,16 @@ Firefly 没有内置的认证和鉴权。只有 `/api/github/webhooks` 需要对
 | `GET` | `/pipeline?uuid={uuid}` | 查询 Pipeline、顺序 Stage 和二维 Job Chain |
 | `POST` | `/manual_trigger/pipeline` | 创建并触发 Pipeline Build，返回 Build ID |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | 在原记录上重试失败的 Pipeline Build |
+| `GET` | `/pipeline-builds/{pipelineBuildID}/deployments` | 查询一次 Build 中各部署 Job 每次尝试的结果、错误和命令输出 |
 
 创建请求的规则：
 
 - `uuid` 使用 64 个字符，`name` 使用 10–64 个字符。Pipeline 和 Stage 的这两个字段不符合要求时返回 `400`；Job 的 `uuid` 和 `name` 目前不做校验，需要调用方自行保证。
 - `stageConfigs` 至少要有一个 Stage，每个 Stage 至少要有一个 Job：`jobConfigs` 和其中的每条 Job Chain 都不能为空，否则返回 `400`。
 - `jobConfigs` 是二维数组：外层的每个元素是一条 Job Chain，链内的 Job 按顺序串行执行，不同的链并行。
-- `triggerModel` 可选 `MANUAL` 和 `AUTOMATIC`，`triggerMatch` 可选 `ACCURATE` 和 `PREFIX`，`triggerOrigin` 可选 `VOLCANO` 和 `GITHUB`。
+- `triggerModel` 可选 `MANUAL` 和 `AUTOMATIC`，`triggerMatch` 可选 `ACCURATE` 和 `PREFIX`，`triggerOrigin` 可选 `VOLCANO`、`GITHUB` 和 `ARTIFACT`。
 - `branchPattern` 只有 GitHub 自动触发的 Pipeline（`triggerOrigin` 为 `GITHUB` 且 `triggerModel` 为 `AUTOMATIC`）必须填写，其余 Pipeline 可以省略。
-- `pluginType` 目前只有 `TEXT`，它的 `pluginRaw.text` 最长 64 个字符。
+- `pluginType` 可选 `TEXT` 和 `VOLCANO_DEPLOY`。`TEXT` 的 `pluginRaw.text` 最长 64 个字符。`VOLCANO_DEPLOY` 把触发时选择的制品部署到一台火山引擎 ECS 实例，只能用在 `triggerOrigin` 为 `ARTIFACT` 的 Pipeline 中；`pluginRaw` 的字段和完整示例见[部署设计文档](docs/firefly-volcano-tech-design.md)的 8.3 和 12.1 节。
 
 以下请求创建一个包含单 Stage、单 Job Chain 和 `TEXT` Plugin 的配置：
 
@@ -545,7 +550,7 @@ curl -X POST 'http://localhost:9999/admin/outbox-events/{outboxID}/publish'
 mvn clean verify
 ```
 
-测试套件包含普通单元测试、基于 Testcontainers 的 MySQL 集成测试，以及验证核心构建 Listener 接线的 Embedded Kafka 测试。运行完整测试需要本机 Docker 可用。
+测试套件包含普通单元测试、基于 Testcontainers 的 MySQL 集成测试、在 Debian 容器里执行部署脚本的测试，以及验证核心构建 Listener 接线的 Embedded Kafka 测试。运行完整测试需要本机 Docker 可用；第一次运行会下载部署脚本测试使用的 `buildpack-deps:bookworm` 镜像（约 340 MB）。
 
 ### 设计文档
 
@@ -553,7 +558,7 @@ mvn clean verify
 | --- | --- |
 | [GitHub OAuth2 Tech Design](docs/GitHub%20OAuth2%20Tech%20Design.md) | GitHub OAuth、Webhook 和 Delivery 处理的技术设计 |
 | [GitHub Repository Selection Tech Design](docs/GitHub%20Repository%20Selection%20Tech%20Design.md) | Pipeline 选择并绑定 GitHub 仓库的技术设计 |
-| [Firefly Volcano 模块最小技术设计](docs/firefly-volcano-tech-design.md) | 计划中的 `firefly-volcano` 模块（凭据加密、TOS 制品和 ECS 部署）的最小技术设计，尚未实现 |
+| [Firefly Volcano 模块最小技术设计](docs/firefly-volcano-tech-design.md) | `VOLCANO_DEPLOY` Plugin 的技术设计：通过云助手把制品库中的制品部署到火山引擎 ECS 实例，以及失败后的恢复和重试。尚未在真实的 ECS 实例上联调 |
 
 设计文档描述的是目标设计，个别细节与当前实现不同，以代码和本文档为准。
 
@@ -594,7 +599,7 @@ firefly/
 │       ├── main/resources/
 │       │   ├── application.yaml    # Application configuration
 │       │   ├── v1.sql              # Complete schema for a new environment
-│       │   └── v2_*.sql, v3_*.sql  # Upgrade scripts for existing environments
+│       │   └── v2_*.sql … v5_*.sql # Upgrade scripts for existing environments
 │       └── test/                   # Unit and integration tests
 └── firefly-github/
     ├── pom.xml                     # GitHub protocol module
@@ -701,7 +706,7 @@ PUBLISHING ──operator reset after verification──> FAILED ──manual pu
 `POST /pipeline-builds/{pipelineBuildID}/retry` accepts only a Pipeline Build in `FAILURE` and returns `409` for any other state:
 
 1. Conditionally transition the Pipeline from `FAILURE` to `RUNNING` and increment `execution_attempt`.
-2. Reuse the original Pipeline, Stage, Job, and Plugin Build rows; no new Pipeline Build is created.
+2. Reuse the original Pipeline, Stage, Job, and Plugin Build rows; no new Pipeline Build is created. `VOLCANO_DEPLOY` is the exception: every attempt of a deploy Job adds its own deployment row and the earlier rows are kept.
 3. Preserve successful Stages and Jobs without changing their `execution_attempt`.
 4. Reset failed or unfinished nodes to `PENDING` with the new attempt number.
 5. Insert the first runnable Stage event into the Outbox in the same transaction and resume after commit.
@@ -821,6 +826,8 @@ The database scripts are in `firefly-app/src/main/resources/`:
 | `v1.sql` | Complete schema for a new environment; the MySQL image runs it only when initializing an empty volume |
 | `v2_github_oauth.sql` | Upgrades an environment from before the GitHub integration: adds the `branch_pattern` column and adds or extends the GitHub tables |
 | `v3_invalid_kafka_message.sql` | Upgrades an existing environment: adds the `invalid_kafka_message` table |
+| `v4_artifact_trigger.sql` | Upgrades an existing environment: adds the `artifact_trigger_config` and `artifact_trigger` tables of the artifact repository trigger |
+| `v5_volcano_deploy.sql` | Upgrades an existing environment: adds the `volcano_deploy_config` and `volcano_deploy_build` tables for deployments to Volcano Engine ECS |
 
 A new environment needs only `v1.sql`. For an existing environment, run the upgrade scripts that have not been applied yet by hand, in version order and once each; they are forward-only.
 
@@ -923,6 +930,8 @@ Other important defaults:
 - Kafka Producer: `acks: all`, idempotence enabled, at most 5 in-flight requests.
 - HikariCP: minimum idle 2, maximum pool size 30.
 
+Deployments to Volcano Engine ECS are configured under `firefly.volcano` in `application.yaml`, not through environment variables. The AK/SK belong in `firefly-volcano-secret.yaml` in the working directory (copy [`firefly-volcano-secret.example.yaml`](firefly-volcano-secret.example.yaml); Git ignores the copy). Without that file the service starts as usual, but Pipelines with a deploy Job can be neither created nor executed. Section 13 of the [deployment design](docs/firefly-volcano-tech-design.md) explains every setting.
+
 ### HTTP API
 
 Firefly has no built-in authentication or authorization. Only `/api/github/webhooks` is meant to be reachable by GitHub from the public internet; protect every other endpoint, including `/admin/**` and the GitHub management APIs, with administrator access control at the reverse proxy or deployment layer.
@@ -935,15 +944,16 @@ Firefly has no built-in authentication or authorization. Only `/api/github/webho
 | `GET` | `/pipeline?uuid={uuid}` | Read a Pipeline with ordered Stages and two-dimensional Job Chains |
 | `POST` | `/manual_trigger/pipeline` | Create and trigger a Pipeline Build; returns its Build ID |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | Retry a failed Pipeline on its existing Build rows |
+| `GET` | `/pipeline-builds/{pipelineBuildID}/deployments` | Read the result, error, and command output of every attempt of the deploy Jobs in a Build |
 
 Rules for the create request:
 
 - A `uuid` has exactly 64 characters and a `name` has 10–64 characters. A Pipeline or Stage that breaks these rules is rejected with `400`; the `uuid` and `name` of a Job are not validated yet, so the caller has to get them right.
 - `stageConfigs` must contain at least one Stage, and every Stage at least one Job: neither `jobConfigs` nor any Job Chain in it may be empty, otherwise the request returns `400`.
 - `jobConfigs` is a two-dimensional array: each outer element is a Job Chain, the Jobs of a chain run serially in order, and different chains run in parallel.
-- `triggerModel` is `MANUAL` or `AUTOMATIC`, `triggerMatch` is `ACCURATE` or `PREFIX`, and `triggerOrigin` is `VOLCANO` or `GITHUB`.
+- `triggerModel` is `MANUAL` or `AUTOMATIC`, `triggerMatch` is `ACCURATE` or `PREFIX`, and `triggerOrigin` is `VOLCANO`, `GITHUB`, or `ARTIFACT`.
 - `branchPattern` is required only for automatically triggered GitHub Pipelines (`triggerOrigin` `GITHUB` with `triggerModel` `AUTOMATIC`); other Pipelines may omit it.
-- `pluginType` is currently always `TEXT`, and its `pluginRaw.text` has at most 64 characters.
+- `pluginType` is `TEXT` or `VOLCANO_DEPLOY`. The `pluginRaw.text` of a `TEXT` Plugin has at most 64 characters. `VOLCANO_DEPLOY` deploys the artifact chosen at trigger time to one Volcano Engine ECS instance and is allowed only in a Pipeline whose `triggerOrigin` is `ARTIFACT`; sections 8.3 and 12.1 of the [deployment design](docs/firefly-volcano-tech-design.md) describe its `pluginRaw` and give a complete example.
 
 The following request creates a definition with one Stage, one Job Chain, and a `TEXT` Plugin:
 
@@ -1098,7 +1108,7 @@ curl -X POST 'http://localhost:9999/admin/outbox-events/{outboxID}/publish'
 mvn clean verify
 ```
 
-The suite contains regular unit tests, MySQL integration tests backed by Testcontainers, and Embedded Kafka tests for the core build listeners. Docker must be available for the complete suite.
+The suite contains regular unit tests, MySQL integration tests backed by Testcontainers, tests that run the deploy script in a Debian container, and Embedded Kafka tests for the core build listeners. Docker must be available for the complete suite; the first run downloads the `buildpack-deps:bookworm` image (about 340 MB) used by the deploy script tests.
 
 ### Design documents
 
@@ -1106,6 +1116,6 @@ The suite contains regular unit tests, MySQL integration tests backed by Testcon
 | --- | --- |
 | [GitHub OAuth2 Tech Design](docs/GitHub%20OAuth2%20Tech%20Design.md) | Technical design of GitHub OAuth, webhooks, and Delivery processing |
 | [GitHub Repository Selection Tech Design](docs/GitHub%20Repository%20Selection%20Tech%20Design.md) | Technical design of selecting and binding a GitHub repository for a Pipeline |
-| [Firefly Volcano minimal tech design](docs/firefly-volcano-tech-design.md) | Minimal technical design of the planned `firefly-volcano` module (credential encryption, TOS artifacts, and ECS deployment); not implemented yet |
+| [Firefly Volcano minimal tech design](docs/firefly-volcano-tech-design.md) | Technical design of the `VOLCANO_DEPLOY` Plugin: deploying an artifact from the artifact repository to a Volcano Engine ECS instance through Cloud Assistant, with recovery and retry after failures; not tried on a real ECS instance yet |
 
 The design documents are written in Chinese and describe the target design; a few details differ from the current implementation, so the code and this README take precedence.

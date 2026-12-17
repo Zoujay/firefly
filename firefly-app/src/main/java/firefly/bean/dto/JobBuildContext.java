@@ -16,6 +16,7 @@ public class JobBuildContext {
 
     private Long jobConfigID;
     private Long jobBuildID;
+    private Long pipelineBuildID;
     private Long pluginID;
     private PluginType pluginType;
     private BuildStatus status;
