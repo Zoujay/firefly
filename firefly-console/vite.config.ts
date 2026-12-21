@@ -1,9 +1,9 @@
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 
-// 两个后端服务都没有配置 CORS，浏览器直接跨端口调用会被拦下，所以页面只向控制台自己的源发请求：
+// 两个后端服务都没有配置 CORS，浏览器直接跨端口调用会被拦下，所以页面接入后端时只向控制台自己的源发请求：
 // /pipeline-api/ 开头的转给流水线服务（firefly-app），/artifact-api/ 开头的转给制品库服务（firefly-artifact），转发时去掉前缀。
-// 开发和预览时由这里的代理转发；部署时由反向代理（比如 nginx）按同样的规则转发。前缀要和 src/api/services.ts 里的保持一致。
+// 开发和预览时由这里的代理转发；部署时由反向代理（比如 nginx）按同样的规则转发。页面目前都用模拟数据，还没有用到这两个前缀。
 const PIPELINE_PREFIX = '/pipeline-api'
 const ARTIFACT_PREFIX = '/artifact-api'
 

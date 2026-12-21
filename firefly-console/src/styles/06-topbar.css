@@ -1,0 +1,10 @@
+/* ===== 顶栏 ===== */
+/* 第一个面包屑的文字和页面标题对齐（链接自带 6px 内边距） */
+.crumbs{display:flex;align-items:center;gap:4px;min-width:0;font-size:13.5px;color:var(--text-2);white-space:nowrap;margin-left:-6px}
+.crumbs a{color:var(--text-2);border-radius:6px;padding:3px 6px;text-decoration:none!important;transition:background-color .15s,color .15s}
+.crumbs a:hover{color:var(--text);background:var(--hover)}
+.crumbs .sep{color:var(--muted);display:flex}
+.crumbs .sep svg{width:13px;height:13px}
+.crumbs .cur{color:var(--text);font-weight:550;padding:3px 6px;overflow:hidden;text-overflow:ellipsis}
+.top-actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex:none}
+

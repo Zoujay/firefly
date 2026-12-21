@@ -1,0 +1,32 @@
+/* ===== 页面结构 ===== */
+.page{animation:page-in .2s var(--ease)}
+@keyframes page-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.ph{margin:4px 0 30px}
+.ph-eyebrow{font-size:13px;color:var(--text-2);margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ph-eyebrow a{color:var(--text-2)}
+.ph-eyebrow a:hover{color:var(--text)}
+.ph-title{font-family:var(--serif);font-weight:500;font-size:31px;line-height:1.25;letter-spacing:-.005em;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;text-wrap:balance;overflow-wrap:anywhere}
+.ph-title .st{font-family:var(--sans)}
+.ph-lede{margin-top:10px;color:var(--text-2);font-size:15px;line-height:1.65;max-width:660px;text-wrap:pretty}
+.ph-lede b{color:var(--text);font-weight:600}
+.ph-meta{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:14px;font-size:13px;color:var(--text-2)}
+.ph-meta>span{display:inline-flex;align-items:center;gap:6px}
+.sec{margin-top:40px}
+.sec:first-child{margin-top:0}
+.sec-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;margin-bottom:14px}
+.sec-title{font-family:var(--serif);font-size:20px;font-weight:500;line-height:1.3;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sec-sub{color:var(--text-2);font-size:13px}
+.sec-head .more{margin-left:auto;font-size:13px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm)}
+.pad{padding:22px 24px}
+.pad-sm{padding:16px 18px}
+.card-title{font-family:var(--serif);font-size:18px;font-weight:500;display:flex;align-items:center;gap:10px;flex-wrap:wrap;line-height:1.35}
+.card-sub{font-size:13px;color:var(--text-2);margin-top:4px;text-wrap:pretty}
+.divider{height:1px;background:var(--border);margin:18px 0}
+.two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;align-items:start}
+.split.wide-side{grid-template-columns:minmax(0,1fr) 400px}
+.sticky{position:sticky;top:76px}
+.kv{display:flex;gap:8px;font-size:13px;color:var(--text-2);min-width:0}
+.kv b{color:var(--text);font-weight:500}
+
