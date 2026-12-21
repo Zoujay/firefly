@@ -1,0 +1,27 @@
+/* ===== 按钮 ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:500 13.5px/1 var(--sans);white-space:nowrap;cursor:pointer;text-decoration:none!important;transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,opacity .15s;flex:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--btn);border-color:var(--btn);color:#fff}
+.btn.primary:hover{background:var(--btn-hover);border-color:var(--btn-hover)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}
+.btn.ghost:hover{background:var(--hover);color:var(--text)}
+.btn.danger{color:var(--bad)}
+.btn.danger:hover{background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,transparent)}
+.btn.danger.solid{background:var(--bad);border-color:var(--bad);color:#fff}
+[data-theme="dark"] .btn.danger.solid{background:#B3423A;border-color:#B3423A}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px;border-radius:8px;gap:5px}
+.btn.lg{height:40px;padding:0 18px;font-size:14.5px;border-radius:10px}
+.btn.icon{width:34px;padding:0}
+.btn.icon.sm{width:28px}
+.btn svg{width:16px;height:16px;flex:none}
+.btn.sm svg{width:14px;height:14px}
+.btn:disabled,.btn[aria-disabled="true"]{opacity:.48;cursor:not-allowed}
+.btn:disabled:hover,.btn[aria-disabled="true"]:hover{background:var(--surface)}
+.btn.primary:disabled:hover,.btn.primary[aria-disabled="true"]:hover{background:var(--btn)}
+.btn.ghost:disabled:hover,.btn.ghost[aria-disabled="true"]:hover{background:transparent}
+.btn.busy{pointer-events:none}
+.btn.busy:disabled{opacity:1;cursor:progress}
+.btn .spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+.linkish{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
+.linkish:hover{text-decoration:underline;text-underline-offset:3px}
+

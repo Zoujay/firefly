@@ -1,0 +1,23 @@
+/* ===== 提示框 ===== */
+.callout{display:flex;gap:12px;align-items:flex-start;padding:15px 18px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);font-size:13.5px;line-height:1.65}
+.callout>.i{margin-top:3px;width:18px;height:18px;color:var(--text-2)}
+.callout.bad{background:var(--bad-bg);border-color:transparent}
+.callout.bad>.i{color:var(--bad)}
+.callout.warn{background:var(--run-bg);border-color:transparent}
+.callout.warn>.i{color:var(--run)}
+.callout.ok{background:var(--ok-bg);border-color:transparent}
+.callout.ok>.i{color:var(--ok)}
+.callout.info>.i{color:var(--api)}
+.callout .co-t{font-weight:600;color:var(--text)}
+.callout .co-d{color:var(--text-2);margin-top:2px;text-wrap:pretty}
+.callout.bad .co-d,.callout.warn .co-d,.callout.ok .co-d{color:color-mix(in srgb,var(--text) 78%,transparent)}
+.callout .co-a{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.callout code{font-size:12px;background:color-mix(in srgb,var(--surface) 65%,transparent);padding:1px 5px;border-radius:5px;color:var(--text)}
+.callout ul{margin:6px 0 0;padding-left:18px}
+.callout li{margin:2px 0}
+details.more-info{margin-top:10px}
+details.more-info>summary{cursor:pointer;color:var(--text);font-weight:550;font-size:13px;list-style:none;display:inline-flex;align-items:center;gap:6px}
+details.more-info>summary::-webkit-details-marker{display:none}
+details.more-info>summary .i{transition:transform .2s var(--ease);width:14px;height:14px}
+details.more-info[open]>summary .i{transform:rotate(90deg)}
+

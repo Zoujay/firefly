@@ -1,0 +1,28 @@
+/* ===== 代码与日志 ===== */
+.code{margin:0;padding:14px 16px;background:var(--surface-2);border:1px solid var(--border);border-radius:11px;font:12px/1.65 var(--mono);white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;color:var(--text);overflow:auto}
+/* JSON 里的字符串是一个整体：放不下就整体换到下一行，只有比整行还长（比如部署脚本）时才在内部折行 */
+.code .j-s{display:inline-block;max-width:100%}
+.code .js-l{display:inline-block;max-width:100%}
+.code .j-k{color:var(--j-k)}.code .j-s{color:var(--j-s)}.code .j-n{color:var(--j-n)}.code .j-b{color:var(--j-b)}.code .j-p{color:var(--muted)}
+.cmd{display:flex;align-items:flex-start;gap:10px;padding:12px 12px 12px 16px;background:var(--code-bg);color:var(--code-text);border-radius:11px;font:12.5px/1.65 var(--mono)}
+.cmd pre{margin:0;flex:1;min-width:0;white-space:pre-wrap;word-break:break-all}
+.cmd .p{color:var(--code-dim);user-select:none}
+.cmd .btn{background:transparent;border-color:#45433E;color:#D9D6CC}
+.cmd .btn:hover{background:#2E2D2A}
+.log{background:var(--code-bg);color:var(--code-text);border-radius:12px;overflow:hidden;border:1px solid var(--code-line)}
+.log-head{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 16px;border-bottom:1px solid var(--code-line);font-size:12.5px;color:#BAB7AD;flex-wrap:wrap}
+.log-head .t{color:#E9E7DF;font-weight:600}
+.log-head .btn{background:transparent;border-color:#45433E;color:#D9D6CC;margin-left:auto}
+.log-head .btn:hover{background:#2E2D2A}
+.log-body{margin:0;padding:10px 0;font:12.5px/1.7 var(--mono);overflow:auto;max-height:380px;scrollbar-width:thin;scrollbar-color:#45433E transparent}
+.ll{display:grid;grid-template-columns:46px minmax(0,1fr);padding-right:16px}
+.ll .ln{color:#66645E;text-align:right;padding-right:14px;user-select:none;font-variant-numeric:tabular-nums}
+.ll .lt{white-space:pre-wrap;word-break:break-word}
+.ll.ff .lt{color:#E7C7A6}
+.ll.er{background:rgba(214,92,80,.13)}
+.ll.er .lt{color:#F2B0A7}
+.ll.ok .lt{color:#A8D5AE}
+.log-empty{padding:28px 18px;text-align:center;color:#A5A29A;font-size:13px}
+.log-empty .dots::after{content:"";animation:dots 1.4s steps(4,end) infinite}
+@keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+
