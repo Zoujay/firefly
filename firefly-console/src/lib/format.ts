@@ -1,9 +1,7 @@
-// 时间、时长、大小这些格式化工具，名字和行为都和静态页的“基础工具”一致
+// 时间、时长、大小这些格式化工具，名字和行为都和静态页的“基础工具”一致。“现在”是浏览器的时钟，
+// 接口里的时间都是 UTC，显示时一律按 UTC+8
 
-// 演示时钟：页面里的“现在”固定在 2026-12-17 15:18（UTC+8），再加上打开页面后真实经过的时间
-export const MOCK_NOW = Date.parse('2026-12-17T07:18:00Z')
-export const T0 = performance.now()
-export const nowMs = (): number => MOCK_NOW + (performance.now() - T0)
+export const nowMs = (): number => Date.now()
 export const nowIso = (): string => new Date(nowMs()).toISOString()
 const TZ = 8 * 3600e3
 export const pad = (n: number | string): string => String(n).padStart(2, '0')
@@ -25,8 +23,9 @@ export function fmtTime(iso: string | null | undefined, withSec?: boolean): stri
   const p = tparts(iso)
   return `${p.y}-${pad(p.M)}-${pad(p.d)} ${p.h}:${p.m}${withSec ? ':' + p.s : ''}`
 }
+// iso 是今天（0）、昨天（1）还是更早，按 UTC+8 的日历日算
 export function dayDiff(iso: string): number {
-  const p = tparts(iso), n = tparts(new Date(MOCK_NOW).toISOString())
+  const p = tparts(iso), n = tparts(nowIso())
   return Math.round((Date.UTC(n.y, n.M - 1, n.d) - Date.UTC(p.y, p.M - 1, p.d)) / 864e5)
 }
 export function fmtDay(iso: string | null | undefined): string {
@@ -59,6 +58,4 @@ export function fmtSize(b: number): string {
 }
 export const fmtInt = (n: number | string): string => Number(n).toLocaleString('en-US')
 export const shortSha = (s: string | null | undefined): string => (s ? `${s.slice(0, 8)}…${s.slice(-6)}` : '—')
-export const utcStamp = (iso: string): string => iso.replace(/[-:T]/g, '').slice(0, 14)
-export const addSec = (iso: string, s: number): string => new Date(Date.parse(iso) + s * 1000).toISOString().replace('.000Z', 'Z')
 export const bytesOf = (s: string): number => new TextEncoder().encode(s).length

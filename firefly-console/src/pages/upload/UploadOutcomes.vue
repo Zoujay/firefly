@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 第 3 步的三种结果（静态页的 outcomeCards()）：新制品 201、覆盖 SNAPSHOT 200、正式版本已存在 409，标出这次会是哪一种；
-// 制品名冲突另外说明。每次 refreshLive() 都整块换掉（静态页用 outerHTML），所以卡片切换时没有过渡
+// 制品名冲突另外说明。结果来自 GET …/artifacts/{artifactName}：还在查（或者没查到）时三张都不标。
+// 输入时的 refreshLive() 整块换掉它（静态页用 outerHTML），查到结果时内容变了才换，所以卡片切换时没有过渡
 import ApiTag from '../../components/ApiTag.vue'
 import Icon from '../../components/Icon.vue'
 import NobrText from '../../components/NobrText.vue'

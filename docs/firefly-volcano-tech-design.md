@@ -1361,7 +1361,8 @@ GET /pipeline-builds/{pipelineBuildID}/deployments
       "releaseId": "20261216081000-12",
       "output": "…",
       "dispatchStartedAt": "2026-12-16T08:10:00Z",
-      "finishedAt": "2026-12-16T08:10:42Z"
+      "finishedAt": "2026-12-16T08:10:42Z",
+      "timeoutSeconds": 300
     }
   ]
 }
@@ -1377,8 +1378,13 @@ GET /pipeline-builds/{pipelineBuildID}/deployments
 - `providerErrorCode`、`providerErrorMessage` 和 `providerRequestId` 是火山返回的原始信息
   （9.2），没有时为空字符串。`RunCommand` 被拒绝时，原因就在这里。
 - `output` 是脱敏、截断之后的命令输出（8.7）。
+- `timeoutSeconds` 是这个部署 Job 配置的超时（`volcano_deploy_config.timeout_seconds`），控制台
+  用它判断一次正在进行的部署是不是已经超时。
 - 响应里没有部署脚本、命令正文和预签名地址。
 - 只读数据库，不调用火山接口。
+
+同样的部署记录（字段和顺序都相同）也嵌在执行详情 `GET /pipeline-builds/{pipelineBuildID}` 的
+`deployments` 里；在那里，没有部署 Job 的构建得到的是空数组，不是 404。
 
 ### 12.4 错误响应
 

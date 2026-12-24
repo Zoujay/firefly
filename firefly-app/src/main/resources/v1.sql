@@ -56,7 +56,8 @@ CREATE TABLE `firefly`.`job_config`
     PRIMARY KEY (`id`),
     UNIQUE INDEX `uidx_job_uuid` (`job_uuid`),
     INDEX         `idx_job_name` (`job_name`),
-    INDEX         `idx_plugin_id_type` (`plugin_id`, `plugin_type`)
+    INDEX         `idx_plugin_id_type` (`plugin_id`, `plugin_type`),
+    INDEX         `idx_job_config_stage` (`stage_id`)
 );
 
 
@@ -247,7 +248,8 @@ CREATE TABLE `firefly`.`artifact_trigger`
     `created_at`        DATETIME(6)  NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE INDEX `uidx_artifact_trigger_pipeline_build` (`pipeline_build_id`),
-    INDEX `idx_artifact_trigger_pipeline` (`pipeline_id`)
+    INDEX `idx_artifact_trigger_pipeline` (`pipeline_id`),
+    INDEX `idx_artifact_trigger_artifact` (`repository_id`, `artifact_name`, `pipeline_build_id`)
 );
 
 
@@ -257,8 +259,14 @@ CREATE TABLE `firefly`.`pipeline_build`
     `pipeline_id`     BIGINT(20) NOT NULL,
     `pipeline_status` VARCHAR(64) NOT NULL,
     `execution_attempt` INT      NOT NULL DEFAULT 0,
+    `created_at`      DATETIME(6) NULL,
+    `started_at`      DATETIME(6) NULL,
+    `finished_at`     DATETIME(6) NULL,
     PRIMARY KEY (`id`),
-    INDEX             `idx_pipeline_id` (`pipeline_id`)
+    INDEX             `idx_pipeline_id` (`pipeline_id`),
+    INDEX             `idx_pipeline_build_status` (`pipeline_status`),
+    INDEX             `idx_pipeline_build_pipeline_status` (`pipeline_id`, `pipeline_status`),
+    INDEX             `idx_pipeline_build_created` (`created_at`, `pipeline_status`)
 );
 
 
@@ -269,6 +277,8 @@ CREATE TABLE `firefly`.`stage_build`
     `stage_id`          BIGINT(20) NOT NULL,
     `stage_status`      VARCHAR(64) NOT NULL,
     `execution_attempt` INT         NOT NULL DEFAULT 0,
+    `started_at`        DATETIME(6) NULL,
+    `finished_at`       DATETIME(6) NULL,
     PRIMARY KEY (`id`),
     UNIQUE INDEX       `uidx_pipeline_build_stage` (`pipeline_build_id`, `stage_id`),
     INDEX               `idx_pipeline_build_id` (`pipeline_build_id`),
@@ -283,6 +293,8 @@ CREATE TABLE `firefly`.`job_build`
     `job_id`         BIGINT(20) NOT NULL,
     `job_status`     VARCHAR(64) NOT NULL,
     `execution_attempt` INT      NOT NULL DEFAULT 0,
+    `started_at`     DATETIME(6) NULL,
+    `finished_at`    DATETIME(6) NULL,
     PRIMARY KEY (`id`),
     INDEX            `idx_stage_build_id` (`stage_build_id`),
     INDEX            `idx_job_id` (`job_id`)

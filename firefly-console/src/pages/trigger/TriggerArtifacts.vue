@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 选择这次要部署的制品（静态页的 artStep，放在 #tgx-art-b 里）。v 是页面重画时算好的值（选中、筛选、翻页时才换），
-// 输入、选中、翻页都交给页面处理
+// 输入、选中、翻页都交给页面处理。可选的制品读不到（不是制品库已删除）时只显示原因
 import FileName from '../../components/FileName.vue'
 import Icon from '../../components/Icon.vue'
 import NoApiTag from '../../components/NoApiTag.vue'
@@ -30,6 +30,13 @@ const emit = defineEmits<{ search: [e: Event]; pick: [e: Event]; page: [n: numbe
       <div class="co-d">接口会返回 <code>ARTIFACT_REPOSITORY_NOT_FOUND</code>，这条流水线不能再触发。流水线不能修改，请新建一条指向现有制品库的流水线。</div>
     </div>
   </div>
+  <div v-else-if="v.kind === 'error'" class="callout bad">
+    <Icon name="alert" />
+    <div>
+      <div class="co-t">现在读不到可选的制品</div>
+      <div class="co-d">{{ v.text }}</div>
+    </div>
+  </div>
   <div v-else-if="v.kind === 'none'" class="card empty" style="padding:36px 20px">
     <div class="em-ico">
       <Icon name="box" />
@@ -38,7 +45,7 @@ const emit = defineEmits<{ search: [e: Event]; pick: [e: Event]; page: [n: numbe
     <p v-if="v.uploadName"><span class="mono">{{ v.repoName }}</span> 里还没有上传名为 <span class="mono">{{ v.uploadName }}</span> 的制品。先传一个上来，再回到这里触发。</p>
     <p v-else><span class="mono">{{ v.repoName }}</span> 里还没有制品。先传一个上来，再回到这里触发。</p>
     <div class="row">
-      <a class="btn primary" :href="`#/upload?repository=${v.seq}`"><Icon name="upload" />上传制品</a>
+      <a class="btn primary" :href="`#/upload?repository=${v.repoId}`"><Icon name="upload" />上传制品</a>
     </div>
   </div>
   <template v-else>

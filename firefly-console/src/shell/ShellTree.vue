@@ -2,7 +2,6 @@
 // 导航树（nav#tree）：每个服务一个列表入口，分组可以展开收起（保存在 firefly.tree），子页面高亮它所属的列表
 import { computed, onMounted, watch } from 'vue'
 import Icon from '../components/Icon.vue'
-import NoApiTag from '../components/NoApiTag.vue'
 import { navState } from './nav'
 import { currentMeta } from './page'
 import { markActive, renderTree, treeModel, treeSection } from './tree'
@@ -16,7 +15,7 @@ const current = (key: string): 'page' | 'true' | undefined => (section.value && 
 
 // 静态页每次导航都先重画导航树（对上一次高亮的入口做一次 markActive），再对新页面做 markActive。
 // 其余重画导航树的时刻由调用 renderTree 的地方负责：新建流水线、新建或删除制品库、上传之后由页面调用，
-// 模拟执行、重试和部署超时之后由外壳的刷新调用（见 page.ts）；树上的数字本来就跟着数据变
+// 页面因为读到新数据、重试或者部署超时而刷新时由外壳调用（见 page.ts）；树上的数字本来就跟着 TREE_COUNTS 变
 watch([() => navState.key, nav], () => {
   renderTree()
   markActive(nav.value)
@@ -43,7 +42,6 @@ onMounted(treeFade)
               <Icon :name="n.icon" />
             </span>
             <span class="t-label">{{ n.label }}</span>
-            <NoApiTag v-if="n.extra" :tip="n.extra[0]" :label="n.extra[1]" />
             <span v-if="n.count != null" class="t-count">{{ n.count }}</span>
           </button>
           <div class="t-kids" :id="'tg-' + n.group">

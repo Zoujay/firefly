@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 带高亮的 JSON（静态页的 jsonHtml；fold 时是新建流水线、触发页请求预览用的 pnxJsonHtml）。放在 <pre class="code"> 里用：
 // <pre class="code"><JsonHtml :value="obj" /></pre>。先把 JSON 切成词再显示，字符串里的引号不会打乱高亮。
-// 普通模式下以“_”开头的键不显示（模拟用的内部字段）；fold 模式下 64 位的 uuid 和 36 位的 repositoryId、subscriptionId
+// 普通模式下以“_”开头的键不显示（内部字段）；fold 模式下 64 位的 uuid 和 36 位的 repositoryId、subscriptionId
 // 在 full 为 false 时折叠成前 8 位加省略号，悬停看完整的值
 import { computed } from 'vue'
 

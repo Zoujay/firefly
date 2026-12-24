@@ -1,12 +1,13 @@
 // 新建流水线页面传给子组件的东西（provide / inject）：草稿和表单、最近一次 sync 的结果、
 // 字段的错误、aria-invalid 和计数、各块重画的次数，以及从制品库页面带过来的提示
 import { inject, type InjectionKey, type ShallowRef } from 'vue'
-import type { Errors, PnxDraft, PnxForm, PnxRule, ReqBody } from './pnx'
+import type { CreatePipelineRequest } from '../../api/pipeline'
+import type { Errors, PnxDraft, PnxForm, PnxRule } from './pnx'
 
 // 最近一次 sync（静态页的 sync()）算出来的：校验结果、请求体、规则清单
 export interface Synced {
   E: Errors
-  body: ReqBody
+  body: CreatePipelineRequest
   rules: PnxRule[]
 }
 // 链接里带了 ?repository= 时显示在制品库下拉框下面的说明：找到了库，或者库不存在

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // 阶段顺序（静态页的 stageFlow）：阶段之间画箭头，有几条任务链并行时注明
+import type { PipelineDetail } from '../../api/pipeline'
 import Icon from '../../components/Icon.vue'
-import type { Pipeline } from '../../mock/types'
 
-defineProps<{ p: Pipeline }>()
+defineProps<{ p: PipelineDetail }>()
 </script>
 
 <template>

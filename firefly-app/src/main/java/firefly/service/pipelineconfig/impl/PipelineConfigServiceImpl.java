@@ -127,14 +127,25 @@ public class PipelineConfigServiceImpl implements IPipelineConfigService {
             return null;
         }
         PipelineConfigDto pipelineConfigDto = this.assemblePipelineConfigDto(pipelineModel);
-        Long pipelineID = pipelineModel.getId();
+        return this.assemblePipelineConfigResponse(
+            pipelineConfigDto, this.getStageConfigResponses(pipelineModel.getId()));
+    }
+
+    /**
+     * 创建时 Job 是一条链一条链地插入的，所以链头 Job 的 ID 从小到大就是创建请求里链的顺序。查链头的
+     * 语句没有 ORDER BY，这里自己排序。
+     */
+    @Override
+    public List<StageConfigResponse> getStageConfigResponses(Long pipelineID) {
         List<StageConfigDto> stageConfigDtos =
             stageConfigServiceImpl.getStageConfigsByPipelineID(pipelineID);
         List<StageConfigResponse> stageConfigResponses = new ArrayList<>();
         for (StageConfigDto stageDto : stageConfigDtos) {
             Long stageID = stageDto.getId();
             List<JobRelationDto> headJobRelationDtos =
-                jobRelationService.getAllHeadJobRelationByStageID(stageID);
+                jobRelationService.getAllHeadJobRelationByStageID(stageID).stream()
+                    .sorted(Comparator.comparing(JobRelationDto::getJobID))
+                    .toList();
             List<JobRelationDto> allJobRelations =
                 jobRelationService.getAllJobRelationByStageID(stageID);
             Map<Long, JobRelationDto> jobRelationMap = new HashMap<>();
@@ -168,7 +179,7 @@ public class PipelineConfigServiceImpl implements IPipelineConfigService {
                 stageConfigServiceImpl.assembleConfigResponse(stageDto, jobConfigResponses);
             stageConfigResponses.add(stageConfigResponse);
         }
-        return this.assemblePipelineConfigResponse(pipelineConfigDto, stageConfigResponses);
+        return stageConfigResponses;
     }
 
     @Override

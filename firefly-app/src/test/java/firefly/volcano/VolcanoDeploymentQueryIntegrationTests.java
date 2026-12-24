@@ -94,7 +94,8 @@ class VolcanoDeploymentQueryIntegrationTests extends VolcanoDeployIntegrationTes
                 "releaseId",
                 "output",
                 "dispatchStartedAt",
-                "finishedAt"),
+                "finishedAt",
+                "timeoutSeconds"),
             fieldNames(deployment));
         assertEquals(record.getJobBuildId(), deployment.path("jobBuildId").asLong());
         assertEquals("order-service", deployment.path("jobName").asText());
@@ -111,8 +112,10 @@ class VolcanoDeploymentQueryIntegrationTests extends VolcanoDeployIntegrationTes
             record.getFinishedAt().toInstant(ZoneOffset.UTC),
             Instant.parse(deployment.path("finishedAt").asText()));
         assertTrue(deployment.path("output").asText().endsWith("?<redacted>"));
+        // 这个部署 Job 配置的超时（pluginRaw 里的 60 秒）。
+        assertEquals(60, deployment.path("timeoutSeconds").asInt());
 
-        // 还没有轮到的那一个：没有结论，也没有作业名称。
+        // 还没有轮到的那一个：没有结论，也没有作业名称；超时照样有。
         JsonNode notReached = failed.path("deployments").path(1);
         assertEquals("billing", notReached.path("jobName").asText());
         assertEquals("PENDING", notReached.path("phase").asText());
@@ -120,6 +123,7 @@ class VolcanoDeploymentQueryIntegrationTests extends VolcanoDeployIntegrationTes
         assertTrue(notReached.path("invocationName").isNull());
         assertTrue(notReached.path("output").isNull());
         assertTrue(notReached.path("finishedAt").isNull());
+        assertEquals(60, notReached.path("timeoutSeconds").asInt());
 
         // 重试之后，同一个 Job 的几次尝试排在一起，当前的在前。
         retryBuild(buildId).andExpect(status().isOk());

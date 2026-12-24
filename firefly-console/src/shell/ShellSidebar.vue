@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 侧边栏（aside#sidebar）：标志、“新建”菜单、导航树，底部是服务状态、“模拟”说明、主题按钮和接口标注开关
+// 侧边栏（aside#sidebar）：标志、“新建”菜单、导航树，底部是两个服务的状态、时区说明、主题按钮和接口标注开关
+import { SERVICE_STATE, type ServiceState } from '../api/http'
 import FireflyLogo from '../components/FireflyLogo.vue'
 import Icon from '../components/Icon.vue'
 import type { IconName } from '../lib/icons'
@@ -22,6 +23,10 @@ function onApiChange(e: Event) {
   setApi(on)
   toast(on ? '已打开接口标注：页面上会标出对应的后端接口' : '已关闭接口标注', 'info', 2400)
 }
+// 服务状态是最近一次请求的结果（见 api/http.ts 的 SERVICE_STATE）：有响应是“正常”（绿点），没有响应是黄点，
+// 刚打开、第一次请求还没回来时是灰点
+const stateZh = (s: ServiceState): string => (s === 'ok' ? '正常' : s === 'down' ? '没有响应' : '检查中')
+const dotClass = (s: ServiceState): string[] => ['dot', s === 'ok' ? 'ok' : s === 'down' ? 'warn' : '']
 </script>
 
 <template>
@@ -58,13 +63,13 @@ function onApiChange(e: Event) {
       </div>
     </div>
     <ShellTree />
-    <!-- 两个服务排在一行，悬停看服务名和地址；“模拟”说明静态页不会真的请求服务 -->
+    <!-- 两个服务排在一行，悬停看服务名、地址和状态；最后是时区说明 -->
     <div class="side-foot" id="side-foot">
       <div class="sf-svc">
         <span>服务</span>
-        <span class="svc" title="流水线服务 firefly-app · localhost:9999 · 正常"><span class="dot ok" aria-hidden="true"></span><span class="sr">流水线服务，正常，</span>:9999</span>
-        <span class="svc" title="制品库服务 firefly-artifact · localhost:9998 · 正常"><span class="dot ok" aria-hidden="true"></span><span class="sr">制品库服务，正常，</span>:9998</span>
-        <span class="sf-sim" title="静态页不会真的请求服务，这里是模拟状态；页面上的时间都按 UTC+8">模拟<span class="sf-tz"> · UTC+8</span></span>
+        <span class="svc" :title="`流水线服务 firefly-app · localhost:9999 · ${stateZh(SERVICE_STATE.pipeline)}`"><span :class="dotClass(SERVICE_STATE.pipeline)" aria-hidden="true"></span><span class="sr">流水线服务，{{ stateZh(SERVICE_STATE.pipeline) }}，</span>:9999</span>
+        <span class="svc" :title="`制品库服务 firefly-artifact · localhost:9998 · ${stateZh(SERVICE_STATE.artifact)}`"><span :class="dotClass(SERVICE_STATE.artifact)" aria-hidden="true"></span><span class="sr">制品库服务，{{ stateZh(SERVICE_STATE.artifact) }}，</span>:9998</span>
+        <span class="sf-sim" title="页面上的时间都按 UTC+8">UTC+8</span>
       </div>
       <div class="side-controls">
         <div class="seg seg-side" role="group" aria-label="主题">

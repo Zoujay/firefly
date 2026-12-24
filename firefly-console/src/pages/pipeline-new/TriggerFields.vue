@@ -10,17 +10,20 @@ import Icon from '../../components/Icon.vue'
 import NoApiTag from '../../components/NoApiTag.vue'
 import SelWrap from '../../components/SelWrap.vue'
 import type { IconName } from '../../lib/icons'
-import { reposByCreated } from '../../mock/derived'
 import CountSpan from './CountSpan.vue'
 import { usePnx } from './ctx'
 import { htmlText, vInitAttr } from './html'
-import { PR_ACTIONS, prOn, type PnxForm } from './pnx'
+import { PNX_REPOS, PR_ACTIONS, prOn, type PnxForm } from './pnx'
 import UploadChips from './UploadChips.vue'
 
 const { F, gen, linkNote, errOf, inv } = usePnx()
 const f0: PnxForm = JSON.parse(JSON.stringify(F))
-// 下拉框里的制品库在重画时取一次（新建的排在前面）
-const repos = reposByCreated()
+// 下拉框里的制品库在重画时取一次：打开页面时读到的制品库列表（新建的排在前面）。列表没读到时下拉框是空的，下面说明为什么。
+// 表单里的库不在列表里时（草稿里原来选的库已经不在了，见 pnx.ts 的 pnxRepoFix）最前面多一项“请选择一个制品库”并选中它，
+// 下拉框显示的就是要发送的（没有选库），不会显示成列表里的第一个
+const repos = PNX_REPOS.list || []
+const down = !PNX_REPOS.list
+const unpicked = repos.length > 0 && !repos.some((r) => r.id === f0.artifact.repositoryId)
 const CHOICES: Array<{ v: string; icon: IconName; t: string; d: string; legacy?: boolean }> = [
   { v: 'ARTIFACT', icon: 'box', t: '制品库', d: '每次运行前挑一个制品来部署，可以包含部署任务。' },
   { v: 'GITHUB', icon: 'branch', t: 'GitHub', d: '仓库有推送或 PR 时自动运行，也能手动触发。' },
@@ -64,12 +67,14 @@ const praNote = computed(() => (!prOn(F.github) ? 'off' : F.github.pullRequestAc
           <label class="lbl" for="f-repo">制品库 <code>repositoryId</code></label>
           <SelWrap>
             <select class="sel" id="f-repo" data-f="artifact.repositoryId" :aria-invalid="inv('artifact.repositoryId')">
+              <option v-if="unpicked" value="" selected disabled>请选择一个制品库</option>
               <option v-for="r in repos" :key="r.id" :value="r.id" :selected="r.id === f0.artifact.repositoryId">{{ r.name }}（{{ r.type }}）</option>
             </select>
           </SelWrap>
           <div class="field-foot">
             <span class="err" data-err="artifact.repositoryId">{{ errOf('artifact.repositoryId') }}</span>
           </div>
+          <p v-if="down" class="help">制品库服务没有响应，现在列不出制品库；GitHub 和旧版来源不受影响。</p>
           <p v-if="linkNote" class="help pnx-link">
             <template v-if="linkNote.found">已按链接选好制品库 <b class="mono">{{ linkNote.name }}</b>（{{ linkNote.type }}）。</template>
             <template v-else>链接里的制品库 <span class="mono">{{ htmlText(linkNote.key) }}</span> 不存在（ARTIFACT_REPOSITORY_NOT_FOUND），保留了原来的选择。</template>

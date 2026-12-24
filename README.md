@@ -41,7 +41,7 @@ firefly/
 │       ├── main/resources/
 │       │   ├── application.yaml    # 应用配置
 │       │   ├── v1.sql              # 新环境完整数据库结构
-│       │   └── v2_*.sql … v5_*.sql # 已有环境的升级脚本
+│       │   └── v2_*.sql … v6_*.sql # 已有环境的升级脚本
 │       └── test/                   # 单元测试和集成测试
 ├── firefly-console/                # Web 控制台（Vite + Vue 3 + TypeScript），不在 Maven Reactor 里
 └── firefly-github/
@@ -271,6 +271,7 @@ docker exec firefly-mysql sh -c \
 | `v3_invalid_kafka_message.sql` | 升级已有环境：新增 `invalid_kafka_message` 表 |
 | `v4_artifact_trigger.sql` | 升级已有环境：新增制品库触发源的 `artifact_trigger_config` 和 `artifact_trigger` 表 |
 | `v5_volcano_deploy.sql` | 升级已有环境：新增部署到火山引擎 ECS 用的 `volcano_deploy_config` 和 `volcano_deploy_build` 表 |
+| `v6_build_times.sql` | 升级已有环境：给 `pipeline_build`、`stage_build`、`job_build` 加时间列，并为列表查询加索引 |
 
 新环境只需要 `v1.sql`。已有环境按版本号顺序手动执行尚未执行过的升级脚本，每个脚本只执行一次；脚本只进不退。
 
@@ -385,9 +386,21 @@ Firefly 没有内置的认证和鉴权。只有 `/api/github/webhooks` 需要对
 | --- | --- | --- |
 | `POST` | `/create/pipeline` | 创建完整 Pipeline 配置，返回配置 UUID |
 | `GET` | `/pipeline?uuid={uuid}` | 查询 Pipeline、顺序 Stage 和二维 Job Chain |
+| `GET` | `/api/pipelines?page=&size=` | 分页查询全部 Pipeline，新建的在前；每条带触发源、Stage 和 Job 的数量，以及最近一次 Build |
+| `GET` | `/api/pipelines/{pipelineId}` | 查询一个 Pipeline 的触发源、数量和完整的 Stage、Job 配置（`stageConfigs` 与 `GET /pipeline` 相同） |
+| `GET` | `/api/pipelines/{pipelineId}/deploy-locks` | 查询这个 Pipeline 的部署 Job 被哪些正在运行的 Build 占着：同一个实例上的同一个应用正在部署 |
 | `POST` | `/manual_trigger/pipeline` | 创建并触发 Pipeline Build，返回 Build ID |
+| `GET` | `/pipeline-builds?pipelineId=&status=&repositoryId=&artifactName=&page=&size=` | 分页查询 Build，新的在前，带各个状态的数量；可按 Pipeline、状态和用过的制品筛选（按制品只看最近 1000 次） |
+| `GET` | `/pipeline-builds/{pipelineBuildID}` | 查询一次 Build 的概要、各个 Stage 和 Job 的状态与时间，以及部署记录 |
+| `GET` | `/pipeline-builds/stats?days=&utcOffsetMinutes=` | 按天统计最近几天触发的 Build，按当前状态计数；`utcOffsetMinutes` 决定按哪个时区分天 |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | 在原记录上重试失败的 Pipeline Build |
 | `GET` | `/pipeline-builds/{pipelineBuildID}/deployments` | 查询一次 Build 中各部署 Job 每次尝试的结果、错误和命令输出 |
+
+`/api/pipelines`、`/api/pipelines/{pipelineId}`、`/api/pipelines/{pipelineId}/deploy-locks`、`/pipeline-builds`、`/pipeline-builds/{pipelineBuildID}` 和 `/pipeline-builds/stats` 这几个查询接口的约定：
+
+- 两个列表（`/api/pipelines` 和 `/pipeline-builds`）分页：`page` 从 1 开始（默认 1），`size` 是 1–100（默认 20），响应里有 `items`、`page`、`size` 和 `total`；页码超出范围时 `items` 是空的。
+- 时间是 UTC 的 ISO-8601 字符串，还没有发生时是 `null`。Build 的 `startedAt`、`finishedAt` 描述当前这一轮尝试，重试时重新记；`createdAt` 是触发时间。
+- 业务错误返回 `{code, message, timestamp}`：`PIPELINE_NOT_FOUND`（404）、`PIPELINE_BUILD_NOT_FOUND`（404）、`PIPELINE_QUERY_INVALID`（400，按制品筛选时 `repositoryId` 和 `artifactName` 只给了一个）。参数格式和范围不对时是 Spring 默认的 `400`。
 
 创建请求的规则：
 
@@ -600,7 +613,7 @@ firefly/
 │       ├── main/resources/
 │       │   ├── application.yaml    # Application configuration
 │       │   ├── v1.sql              # Complete schema for a new environment
-│       │   └── v2_*.sql … v5_*.sql # Upgrade scripts for existing environments
+│       │   └── v2_*.sql … v6_*.sql # Upgrade scripts for existing environments
 │       └── test/                   # Unit and integration tests
 ├── firefly-console/                # Web console (Vite + Vue 3 + TypeScript), outside the Maven Reactor
 └── firefly-github/
@@ -830,6 +843,7 @@ The database scripts are in `firefly-app/src/main/resources/`:
 | `v3_invalid_kafka_message.sql` | Upgrades an existing environment: adds the `invalid_kafka_message` table |
 | `v4_artifact_trigger.sql` | Upgrades an existing environment: adds the `artifact_trigger_config` and `artifact_trigger` tables of the artifact repository trigger |
 | `v5_volcano_deploy.sql` | Upgrades an existing environment: adds the `volcano_deploy_config` and `volcano_deploy_build` tables for deployments to Volcano Engine ECS |
+| `v6_build_times.sql` | Upgrades an existing environment: adds the time columns of `pipeline_build`, `stage_build` and `job_build` and the indexes of the list queries |
 
 A new environment needs only `v1.sql`. For an existing environment, run the upgrade scripts that have not been applied yet by hand, in version order and once each; they are forward-only.
 
@@ -944,9 +958,21 @@ Firefly has no built-in authentication or authorization. Only `/api/github/webho
 | --- | --- | --- |
 | `POST` | `/create/pipeline` | Create a complete Pipeline definition and return its UUID |
 | `GET` | `/pipeline?uuid={uuid}` | Read a Pipeline with ordered Stages and two-dimensional Job Chains |
+| `GET` | `/api/pipelines?page=&size=` | List all Pipelines a page at a time, newest first, each with its trigger origin, Stage and Job counts, and latest Build |
+| `GET` | `/api/pipelines/{pipelineId}` | Read one Pipeline with its trigger origin, counts, and complete Stage and Job configuration (`stageConfigs` as in `GET /pipeline`) |
+| `GET` | `/api/pipelines/{pipelineId}/deploy-locks` | Read which running Builds hold the deploy Jobs of this Pipeline: they are deploying the same app on the same instance |
 | `POST` | `/manual_trigger/pipeline` | Create and trigger a Pipeline Build; returns its Build ID |
+| `GET` | `/pipeline-builds?pipelineId=&status=&repositoryId=&artifactName=&page=&size=` | List Builds a page at a time, newest first, with the count of each status; filter by Pipeline, status, and the artifact used (only the newest 1000 Builds of an artifact) |
+| `GET` | `/pipeline-builds/{pipelineBuildID}` | Read one Build: its summary, the status and times of every Stage and Job, and its deploy records |
+| `GET` | `/pipeline-builds/stats?days=&utcOffsetMinutes=` | Count the Builds triggered on each of the last days by current status; `utcOffsetMinutes` sets the time zone of the days |
 | `POST` | `/pipeline-builds/{pipelineBuildID}/retry` | Retry a failed Pipeline on its existing Build rows |
 | `GET` | `/pipeline-builds/{pipelineBuildID}/deployments` | Read the result, error, and command output of every attempt of the deploy Jobs in a Build |
+
+Rules of the read endpoints `/api/pipelines`, `/api/pipelines/{pipelineId}`, `/api/pipelines/{pipelineId}/deploy-locks`, `/pipeline-builds`, `/pipeline-builds/{pipelineBuildID}`, and `/pipeline-builds/stats`:
+
+- The two lists (`/api/pipelines` and `/pipeline-builds`) are paged: `page` starts at 1 (default 1) and `size` is 1–100 (default 20); responses carry `items`, `page`, `size`, and `total`. A page past the end has empty `items`.
+- Times are ISO-8601 strings in UTC, and `null` when the moment has not happened yet. `startedAt` and `finishedAt` of a Build describe its current attempt and start over on a retry; `createdAt` is the trigger time.
+- Business errors return `{code, message, timestamp}`: `PIPELINE_NOT_FOUND` (404), `PIPELINE_BUILD_NOT_FOUND` (404), and `PIPELINE_QUERY_INVALID` (400, when only one of `repositoryId` and `artifactName` is given). Malformed or out-of-range parameters get Spring's default `400`.
 
 Rules for the create request:
 
