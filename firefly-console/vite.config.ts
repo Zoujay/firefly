@@ -9,32 +9,40 @@ import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite'
 const PIPELINE_PREFIX = '/pipeline-api'
 const ARTIFACT_PREFIX = '/artifact-api'
 
-// 判断用的路径：去掉查询参数，解码，去掉每一段里“;”后面的路径参数（Spring 匹配路径时不看它们），合并连续的“/”，
-// 再按 URL 的规则处理“.”和“..”。这样 /artifact-api/api/../internal/… 这类写法绕不过下面的检查。解不了的返回 null
-function normalizedPath(url: string | undefined): string | null {
+// 检查用的路径段，要和后端最终匹配的一样。转发时代理（http-proxy-3）会按 URL 的规则改写去掉前缀后的原始路径：
+// 处理“.”和“..”（包括 %2e 的写法）、把“\”当成“/”、丢掉“#”后面的部分等；
+// 后端（Tomcat 和 Spring）再按“/”分段、解码、忽略“;”后面的路径参数，Tomcat 还会处理去掉路径参数后出现的“..”。
+// 所以只接受按 URL 规则改写后不变、每段解码后不是“.”或“..”、也不含“/”和“\”的路径，其余的返回 null。
+// 控制台发出的路径都满足这些条件：浏览器发请求前已经按 URL 的规则处理过路径，控制台的路径段也只有字母、数字和“._-”
+function backendSegments(url: string | undefined, prefix: string): string[] | null {
+  const path = (url ?? '').split('?')[0].slice(prefix.length)
   try {
-    const path = decodeURIComponent((url ?? '').split('?')[0]).split('/').map((seg) => seg.split(';')[0]).join('/').replace(/\/{2,}/g, '/')
-    return new URL(path, 'http://localhost').pathname
+    if (new URL(path, 'http://localhost').pathname !== path) return null
+    // 先解码再去掉“;”后面的部分：编码过的 %3B 也当成路径参数，比后端更严
+    const segments = path.split('/').map((seg) => decodeURIComponent(seg).split(';')[0])
+    if (segments.some((seg) => seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\'))) return null
+    // 连续的“/”会被 Tomcat 合并，空段不算
+    return segments.filter((seg) => seg !== '')
   } catch {
+    // “%”后面不是两位十六进制等解码失败的情况
     return null
   }
 }
 
-// allowed 看规范化后的路径：不允许的由开发服务器直接回 404（bypass 返回 false），不转发给后端
-function backend(prefix: string, target: string, allowed: (path: string) => boolean): ProxyOptions {
+// allowed 看后端匹配的路径段：不允许的由开发服务器直接回 404（bypass 返回 false），不转发给后端
+function backend(prefix: string, target: string, allowed: (segments: string[]) => boolean): ProxyOptions {
   return {
     target,
     changeOrigin: true,
     rewrite: (path) => path.slice(prefix.length),
     bypass: (req) => {
-      const path = normalizedPath(req.url)
-      return path !== null && allowed(path) ? undefined : false
+      const segments = backendSegments(req.url, prefix)
+      return segments !== null && allowed(segments) ? undefined : false
     },
   }
 }
-const pipelineAllowed = (path: string): boolean =>
-  path.startsWith(`${PIPELINE_PREFIX}/`) && path !== `${PIPELINE_PREFIX}/admin` && !path.startsWith(`${PIPELINE_PREFIX}/admin/`)
-const artifactAllowed = (path: string): boolean => path.startsWith(`${ARTIFACT_PREFIX}/api/`)
+const pipelineAllowed = (segments: string[]): boolean => segments[0] !== 'admin'
+const artifactAllowed = (segments: string[]): boolean => segments[0] === 'api'
 
 // 上传大文件可能超过 5 分钟：Node 的 http 服务默认 requestTimeout 是 300000 毫秒，到时间会断开还在发送请求体的连接。
 // 开发服务器和预览服务器都关掉这个超时
