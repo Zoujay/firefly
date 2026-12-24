@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 版本建议（静态页的 versionChips()，画在 #up-vchips 里）：这个上传名最新正式版本的下一个补丁版本、覆盖已有的 SNAPSHOT，
-// 以及已有的版本。每次 refreshLive() 都整块重建
+// 以及已有的版本（GET …/artifacts?uploadName= 读到的）。还在读时什么也不显示，读不到时说明原因。
+// 输入时的 refreshLive() 整块重建它；读到数据时内容变了才重建
 import ApiTag from '../../components/ApiTag.vue'
 import NobrText from '../../components/NobrText.vue'
 import { useUploadCtl, type VChipsView } from './controller'
@@ -11,7 +12,8 @@ const up = useUploadCtl()
 
 <template>
   <template v-if="v">
-    <p v-if="!v.s" class="help ux-have"><NobrText :text="v.un" /> 在这个库里还没有版本，可以从 <button type="button" class="chip mono" data-ver="1.0.0" @click="up.pickVersion('1.0.0')">1.0.0</button> 开始。</p>
+    <p v-if="v.err" class="help ux-have">没能读到 <NobrText :text="v.un" /> 已有的版本：{{ v.err }}</p>
+    <p v-else-if="!v.s" class="help ux-have"><NobrText :text="v.un" /> 在这个库里还没有版本，可以从 <button type="button" class="chip mono" data-ver="1.0.0" @click="up.pickVersion('1.0.0')">1.0.0</button> 开始。</p>
     <template v-else>
       <div v-if="v.s.next || v.s.snaps.length" class="chips ux-vs">
         <span class="help">建议</span>

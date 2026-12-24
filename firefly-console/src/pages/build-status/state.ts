@@ -3,9 +3,9 @@ import { reactive } from 'vue'
 
 // 页面状态按执行记住：选中的任务、展开的部署记录、展开的说明
 export interface BuildUi {
-  // 选中的任务名
-  job: string
-  // 部署记录的展开状态，键是“任务名:轮次”；没有记下的按“当前这一轮展开、旧的收起”
+  // 选中的任务：任务配置的 jobId（= GET /pipeline-builds/{id} 里 stages[].chains[][].jobId）；执行里一个任务也没有时为 null
+  job: number | null
+  // 部署记录的展开状态，键是“jobId:轮次”；没有记下的按“当前这一轮展开、旧的收起”
   open: Record<string, boolean>
   // open 记下时执行所在的轮次：执行进入新的一轮之后重新收起
   openAtt: number

@@ -1,20 +1,26 @@
 <script setup lang="ts">
 // 执行还在排队或运行时的说明（静态页 pageBuild 里的 callout）：正在部署哪个任务；正在部署的那条记录超过 timeoutSeconds
-// 还没有结论时，说明会怎样收场；以及服务重启后一直停在“运行中”时该怎么办
-import { computed } from 'vue'
+// 还没有结论时，说明会怎样收场；以及服务重启后一直停在“运行中”时该怎么办。
+// 最下面一行是页面轮询的倒计时：nextAt、failures 是 BuildPage 的 usePoll 提供的；一连串读取失败时改说“读不到最新状态”，
+// 因为失败后会退避，下一次读取可能在 30 秒之后
+import { computed, inject, ref } from 'vue'
+import type { BuildDetail } from '../../api/pipeline'
 import Elapsed from '../../components/Elapsed.vue'
 import Icon from '../../components/Icon.vue'
 import PollCountdown from '../../components/PollCountdown.vue'
 import { fmtDur } from '../../lib/format'
-import { recLive, recOverdue, recTimeout } from '../../mock/rec'
-import type { Build } from '../../mock/types'
+import { recLive, recOverdue } from '../../lib/rec'
+import { BUILD_POLL } from './data'
 
-const props = defineProps<{ b: Build; stuckOpen: boolean }>()
+const props = defineProps<{ b: BuildDetail; stuckOpen: boolean }>()
 const emit = defineEmits<{ toggleStuck: [open: boolean] }>()
+// 页面只在登记了轮询之后才显示这段说明；没有提供时按“没有安排下一次读取”显示（倒计时是“—”）
+const { nextAt, failures } = inject(BUILD_POLL, () => ({ nextAt: ref<number | null>(null), failures: ref(0) }), true)
 // 正在部署的那条记录
 const runRec = computed(() => props.b.deployments.find(recLive))
-const runTo = computed(() => (runRec.value ? recTimeout(props.b, runRec.value) : 0))
-const runOver = computed(() => !!runRec.value && recOverdue(props.b, runRec.value))
+const runTo = computed(() => (runRec.value ? runRec.value.timeoutSeconds : 0))
+// 刚超时的那一刻页面整页重画（useOverdueRefresh），这里按重画那一刻算
+const runOver = computed(() => !!runRec.value && recOverdue(runRec.value))
 </script>
 
 <template>
@@ -27,12 +33,13 @@ const runOver = computed(() => !!runRec.value && recOverdue(props.b, runRec.valu
         <template v-else>{{ b.status === 'PENDING' ? '正在排队' : '正在运行' }}</template>
       </div>
       <div class="co-d">
-        <template v-if="runRec && runOver">命令下发到 <code class="idn">{{ runRec.instanceId }}</code> 已经 <Elapsed :since="runRec.dispatchStartedAt ?? ''" />，超过了 timeoutSeconds（{{ fmtDur(runTo) }}），记录还停在 {{ runRec.phase }}。云助手报告 Timeout 后，服务端会记成 <code>VOLCANO_DEPLOY_COMMAND_TIMEOUT</code>；到截止时间还拿不到结果，会记成 <code>VOLCANO_DEPLOY_RESULT_UNKNOWN</code>。这个演示页让这次执行一直停在运行中。</template>
+        <template v-if="runRec && runOver">命令下发到 <code class="idn">{{ runRec.instanceId }}</code> 已经 <Elapsed :since="runRec.dispatchStartedAt ?? ''" />，超过了 timeoutSeconds（{{ fmtDur(runTo) }}），记录还停在 {{ runRec.phase }}。云助手报告 Timeout 后，服务端会记成 <code>VOLCANO_DEPLOY_COMMAND_TIMEOUT</code>；到截止时间还拿不到结果，会记成 <code>VOLCANO_DEPLOY_RESULT_UNKNOWN</code>。</template>
         <template v-else-if="runRec">命令{{ runRec.phase === 'INVOKED' ? '已经通过云助手下发到' : '正在下发到' }} <code class="idn">{{ runRec.instanceId }}</code>（{{ runRec.phase }}），正在等结果。服务每 3 秒向火山引擎查询一次。</template>
         <template v-else>新执行先保存为 PENDING，再经 Outbox 和 Kafka 异步变成 RUNNING。</template>
       </div>
       <div class="co-a">
-        <span class="poll"><span class="pdot"></span>每 3 秒刷新部署记录 · <PollCountdown /> 秒后刷新</span>
+        <span v-if="failures === 0" class="poll"><span class="pdot"></span>每 3 秒刷新部署记录 · <PollCountdown :at="nextAt" /> 秒后刷新</span>
+        <span v-else class="poll"><span class="pdot"></span>读不到最新状态 · <PollCountdown :at="nextAt" /> 秒后重试</span>
       </div>
       <details
         class="more-info"

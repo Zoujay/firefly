@@ -2,10 +2,11 @@
 // 和静态页一样直接看 DOM：页面在可以选中的行上标 data-kbd-row，行里要打开的链接或按钮标 data-kbd-open，
 // 重试按钮标 data-kbd="retry"（或者 data-act="retry"），执行记录的行再标 data-kbd-peek（空格打开摘要）
 import { ref } from 'vue'
-import { ST_ZH } from '../mock/constants'
-import { buildById, latestBuild } from '../mock/derived'
+import { errorText } from '../api/errors'
+import { attempt } from '../api/http'
+import { listBuilds } from '../api/pipeline'
 import { openModal } from '../services/modal'
-import { confirmRetry } from '../services/retry'
+import { retryFromKeyboard } from '../services/retry'
 import { toast } from '../services/toast'
 import KbxHelpBody from './KbxHelpBody.vue'
 import { setApi, setTheme, ui } from './ui'
@@ -17,7 +18,7 @@ const $$ = <T extends Element = HTMLElement>(s: string): T[] => Array.from(docum
 export const KBX: { sel: HTMLElement | null; key: string; idx: number; g: number; gTimer: number } = { sel: null, key: '', idx: -1, g: 0, gTimer: 0 }
 // g 组合键提示条是否显示（外壳据此渲染 #kx-chord）
 export const kbxChordOn = ref(false)
-// g 组合键：[地址, 帮助里的说明, 提示条里的短名]；s 的地址按最新一次执行现算
+// g 组合键：[地址, 帮助里的说明, 提示条里的短名]；s 的地址按最新一次执行现查（见 kbxLatestBuild）
 export const KBX_GO: Record<string, [string, string, string]> = {
   o: ['#/', '概览', '概览'], p: ['#/pipelines', '流水线列表', '流水线'], b: ['#/builds', '执行记录', '执行记录'], s: ['', '最新一次执行的状态', '执行状态'],
   r: ['#/repositories', '制品库列表', '制品库'], u: ['#/upload', '上传制品', '上传'], n: ['#/pipelines/new', '新建流水线', '新建流水线'], t: ['#/pipelines/trigger', '触发流水线（回到列表，点那一条的“触发”）', '触发'],
@@ -103,13 +104,11 @@ function kbxOpen(): boolean {
 }
 // r：点页面上第一个可见的重试按钮（约定用 data-kbd="retry" 标出，找不到时退回 data-act="retry"）
 function kbxRetry(): void {
-  // 执行记录里选中的是一行执行：失败的直接重试它，不是失败的说明原因
+  // 执行记录里选中的是一行执行：先读这次执行，失败的打开重试确认，不是失败的说明原因（见 services/retry.ts）
   const sel = KBX.sel && KBX.sel.isConnected ? KBX.sel : null
   const bid = sel && sel.getAttribute('data-bid')
   if (bid) {
-    const sb = buildById(bid)
-    if (sb && sb.status === 'FAILURE') confirmRetry(sb)
-    else toast(`#${bid} 是${sb ? ST_ZH[sb.status] : '未知'}状态，只有失败的执行能重试，其他状态会得到 409。`, 'info', 2600)
+    retryFromKeyboard(bid)
     return
   }
   const ok = (x: HTMLElement) => kbxVisible(x) && !(x as HTMLButtonElement).disabled && x.getAttribute('aria-disabled') !== 'true'
@@ -126,6 +125,16 @@ export function kbxChord(on: boolean): void {
   if (!on) return
   KBX.gTimer = window.setTimeout(() => kbxChord(false), 1500)
 }
+// g s：最新一次执行的状态页。现查 GET /pipeline-builds?size=1；还没有执行时去执行记录，读不到时提示原因。
+// 查的时候已经去了别的页面（比如紧接着按了 g p）就不再跳转
+async function kbxLatestBuild(): Promise<void> {
+  const at = location.hash
+  const r = await attempt(() => listBuilds({ size: 1 }))
+  if (location.hash !== at) return
+  if (!r.ok) { toast(errorText(r.error), 'bad'); return }
+  const b = r.value.items[0]
+  location.hash = b ? `#/builds/${b.id}` : '#/builds'
+}
 export function kbxHelp(): void {
   openModal({ title: '键盘快捷键', wide: true, confirm: '', cancel: '知道了', body: KbxHelpBody })
 }
@@ -137,7 +146,7 @@ export function kbxKey(e: KeyboardEvent): void {
   if (KBX.g) {
     const hit = Object.prototype.hasOwnProperty.call(KBX_GO, k) ? KBX_GO[k] : null
     kbxChord(false)
-    if (hit) { e.preventDefault(); location.hash = hit[0] || `#/builds/${latestBuild().id}` }
+    if (hit) { e.preventDefault(); if (hit[0]) location.hash = hit[0]; else void kbxLatestBuild() }
     return
   }
   if (k === 'g') { e.preventDefault(); kbxChord(true); return }

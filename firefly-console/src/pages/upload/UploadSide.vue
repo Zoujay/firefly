@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// 右侧的上传预览（静态页的 sideHtml()，画在 #up-side 里）：将会生成的制品名、对象路径和等价的 curl 命令。
-// 每次 draw() 和 refreshLive() 都整块重建
+// 右侧的上传预览（静态页的 sideHtml()，画在 #up-side 里）：将会生成的制品名、对象路径和等价的 curl 命令（经过控制台自己的源，
+// 和页面上传走同一个代理）。每次 draw() 和输入时的 refreshLive() 都整块重建；按需读的数据回来时内容变了才重建
 import ApiTag from '../../components/ApiTag.vue'
 import CmdBlock from '../../components/CmdBlock.vue'
 import FileName from '../../components/FileName.vue'

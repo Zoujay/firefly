@@ -92,7 +92,7 @@ export function onModalClick(e: MouseEvent): void {
 export function onModalCancel(e: Event): void {
   if (modal.busy) e.preventDefault()
 }
-// 对话框开着时，静态页把页面上的一块整个重写了（比如每走一步模拟执行都重写导航树）：打开对话框之前焦点所在的元素随之没了，
+// 对话框开着时，静态页把页面上的一块整个重写了（比如执行的状态一变就重写导航树）：打开对话框之前焦点所在的元素随之没了，
 // 关上对话框时焦点回不到那里（浏览器也放不回去），落在 body 上。Vue 保留了这些元素，关上时焦点会被放回去；
 // 重写的地方在这里登记一下（选择器），关上对话框后焦点回到其中时再把它移走。对话框没开时什么也不做
 const redrawn: string[] = []

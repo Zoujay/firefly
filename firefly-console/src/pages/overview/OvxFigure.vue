@@ -2,7 +2,7 @@
 // 近 7 天的执行这张卡片（静态页 ovxChartHtml 生成的 figure，以及 ovxBindChart 里的悬停和聚焦提示）：按触发时间分天的堆叠柱状图，
 // 也可以显示成表格。#ovx-chart 内容一变、或者点了“图表”“表格”，就整块重新生成这个组件（见 OvxChart.vue），所以提示框的状态也跟着重新开始，和静态页一样
 import { computed, reactive, ref } from 'vue'
-import NoApiTag from '../../components/NoApiTag.vue'
+import ApiTag from '../../components/ApiTag.vue'
 import { pad } from '../../lib/format'
 import { ovxChart, ovxTot, type OvxDay } from './ovx'
 
@@ -38,7 +38,7 @@ function onOut(e: PointerEvent): void {
   <figure class="card ovx-chart">
     <div class="ovx-ch-head">
       <div style="min-width:0">
-        <h3 class="ovx-ch-title">近 7 天的执行 <NoApiTag tip="没有执行列表接口，pipeline_build 表也没有时间列，按天统计做不出来" /></h3>
+        <h3 class="ovx-ch-title">近 7 天的执行 <ApiTag m="GET" path="/pipeline-builds/stats" note="days=7、utcOffsetMinutes=480：按触发时间分天，每天按执行现在的状态计数" /></h3>
         <p class="ovx-ch-sub">按触发时间分天，一共 {{ ch.all }} 次：成功 {{ ch.sum.ok }} 次，失败 {{ ch.sum.bad }} 次{{ ch.sum.run ? `，今天还有 ${ch.sum.run} 次在运行` : '' }}。</p>
       </div>
       <div class="ovx-ch-tools">

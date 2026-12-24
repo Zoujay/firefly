@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 重试确认对话框的正文：把后端的重试规则讲清楚（静态页 confirmRetry 里的 body）。
-// 内容按打开对话框那一刻的执行算好再传进来，对话框开着时不跟着模拟执行变
+// 内容按打开对话框那一刻读到的执行算好再传进来，对话框开着时不跟着执行的变化变
 import ApiTag from '../components/ApiTag.vue'
 import Icon from '../components/Icon.vue'
 import JsonHtml from '../components/JsonHtml.vue'
@@ -17,6 +17,9 @@ export interface RetryInfo {
   artifact: { name: string; sha12: string; snapshot: boolean } | null
   // 制品库里的 SNAPSHOT 已经变了：现在的 sha256 前 12 位和上传时间
   drift: { sha12: string; uploaded: string } | null
+  // 没能读到制品库里现在的那一份（服务没有响应、超时等）：errorText 的说明，这时不能确认 SNAPSHOT 有没有变；
+  // 读到了、或者不是 SNAPSHOT 时为空
+  driftUnknown: string
   // 上次失败的错误码：结果未知（重试可能执行两次）/ 重试没有用（要重新触发）；不是这两类时为空
   risky: string
   useless: string
@@ -47,7 +50,8 @@ defineProps<{ info: RetryInfo }>()
     <Icon name="alert" />
     <div>
       <div class="co-t">这是 SNAPSHOT 制品</div>
-      <div class="co-d">现在的内容和快照一致。如果在部署任务开始之前有人重新上传了同名 SNAPSHOT，重试会以 <code>ARTIFACT_OVERWRITTEN</code> 失败，只能重新触发。</div>
+      <div v-if="info.driftUnknown" class="co-d">没能读到制品库里现在的那一份，不能确认内容和快照是否一致：{{ info.driftUnknown }}同名 SNAPSHOT 如果已经被重新上传过，或者在部署任务开始之前被重新上传，重试会以 <code>ARTIFACT_OVERWRITTEN</code> 失败，只能重新触发。</div>
+      <div v-else class="co-d">现在的内容和快照一致。如果在部署任务开始之前有人重新上传了同名 SNAPSHOT，重试会以 <code>ARTIFACT_OVERWRITTEN</code> 失败，只能重新触发。</div>
     </div>
   </div>
   <div v-if="info.risky" class="callout warn">

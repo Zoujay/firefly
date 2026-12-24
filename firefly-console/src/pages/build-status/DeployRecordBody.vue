@@ -1,27 +1,27 @@
 <script setup lang="ts">
 // 一条部署记录展开后的内容（静态页的 deployRecordBody）：经过的阶段、进度、错误码说明、输出和全部字段
 import { computed } from 'vue'
+import type { BuildDetail, DeployRecord } from '../../api/pipeline'
 import CopyLine from '../../components/CopyLine.vue'
 import DurText from '../../components/DurText.vue'
 import Elapsed from '../../components/Elapsed.vue'
 import Icon from '../../components/Icon.vue'
 import ProgFill from '../../components/ProgFill.vue'
+import { CODE_ZH } from '../../lib/codes'
 import { fmtDur, fmtTime } from '../../lib/format'
-import { CODE_ZH } from '../../mock/data'
-import { phaseSkipped, phaseTrail, recLive, recOverdue } from '../../mock/rec'
-import type { Build, DeployPluginRaw, DeployRecord } from '../../mock/types'
+import { phaseSkipped, phaseTrail, recLive, recOverdue } from '../../lib/rec'
 import LogViewer from './LogViewer.vue'
 import PhaseStepper from './PhaseStepper.vue'
 import RecVal from './RecVal.vue'
 
-const props = defineProps<{ b: Build; r: DeployRecord; cfg: DeployPluginRaw }>()
+const props = defineProps<{ b: BuildDetail; r: DeployRecord }>()
 const emit = defineEmits<{ raw: [att: number] }>()
 
 const z = computed(() => (props.r.errorCode ? CODE_ZH[props.r.errorCode] : undefined))
 const took = computed(() => (props.r.finishedAt && props.r.dispatchStartedAt ? fmtDur((Date.parse(props.r.finishedAt) - Date.parse(props.r.dispatchStartedAt)) / 1000) : ''))
-// 正在下发或运行；over：已经超过 timeoutSeconds 还没有结论
+// 正在下发或运行；over：已经超过这个部署任务的 timeoutSeconds 还没有结论（刚超时的那一刻页面整页重画，这里按重画那一刻算）
 const live = computed(() => recLive(props.r))
-const over = computed(() => recOverdue(props.b, props.r))
+const over = computed(() => recOverdue(props.r))
 // output 为 null：命令没有发出，或者没有拿到结果；为空字符串：拿到了云助手的结果，但它没有返回输出
 const empty = computed(() => {
   const r = props.r
@@ -52,11 +52,11 @@ const meta = computed(() => (props.r.output ? '脚本输出只回传最后 8 KiB
   <p v-if="skipNote" class="help ph-skipn">{{ skipNote }}</p>
   <div v-if="live" class="dep-prog">
     <div :class="['prog run', { over }]">
-      <ProgFill :since="r.dispatchStartedAt ?? ''" :timeout="cfg.timeoutSeconds" />
+      <ProgFill :since="r.dispatchStartedAt ?? ''" :timeout="r.timeoutSeconds" />
     </div>
     <span class="help">
-      <template v-if="over">已用 <Elapsed :since="r.dispatchStartedAt ?? ''" />，超过了 <DurText :sec="cfg.timeoutSeconds" />的超时，还没有结论：云助手报告 Timeout 后会记成 <code>VOLCANO_DEPLOY_COMMAND_TIMEOUT</code>，到截止时间还拿不到结果会记成 <code>VOLCANO_DEPLOY_RESULT_UNKNOWN</code>。</template>
-      <template v-else>已用 <Elapsed :since="r.dispatchStartedAt ?? ''" /> / 超时 <DurText :sec="cfg.timeoutSeconds" /></template>
+      <template v-if="over">已用 <Elapsed :since="r.dispatchStartedAt ?? ''" />，超过了 <DurText :sec="r.timeoutSeconds" />的超时，还没有结论：云助手报告 Timeout 后会记成 <code>VOLCANO_DEPLOY_COMMAND_TIMEOUT</code>，到截止时间还拿不到结果会记成 <code>VOLCANO_DEPLOY_RESULT_UNKNOWN</code>。</template>
+      <template v-else>已用 <Elapsed :since="r.dispatchStartedAt ?? ''" /> / 超时 <DurText :sec="r.timeoutSeconds" /></template>
     </span>
   </div>
   <div v-if="z" class="explain">

@@ -11,6 +11,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -28,6 +29,10 @@ public interface VolcanoDeployBuildDao extends JpaRepository<VolcanoDeployBuildE
     /** 一次构建的全部部署记录，每个 Job 的第一条是当前的。 */
     List<VolcanoDeployBuildEntity> findByPipelineBuildIdOrderByJobBuildIdAscExecutionAttemptDesc(
         Long pipelineBuildId);
+
+    /** 这些构建里处于这些 phase 的部署记录，不排序。走 idx_volcano_deploy_build_pipeline。 */
+    List<VolcanoDeployBuildEntity> findByPipelineBuildIdInAndPhaseIn(
+        Collection<Long> pipelineBuildIds, Collection<DeployPhase> phases);
 
     /** 框架状态：开始执行。对同一次尝试重复调用也会更新到行。 */
     @Modifying
