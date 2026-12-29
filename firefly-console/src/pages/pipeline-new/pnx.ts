@@ -40,12 +40,14 @@ interface PnxDeploy {
   runAs: string
   timeoutSeconds: string
 }
-// key 只在页面里区分任务和阶段（v-for 的 key），不会发给后端
+// key 只在页面里区分任务和阶段（v-for 的 key，编辑器里选中的是哪一个），不会发给后端；阶段和任务的 key 来自同一个计数，不会重复。
+// pluginType 是 null 表示还没有选插件（用 + 新建的任务）：这时校验不通过，不会提交。换插件时 text 和 deploy 都留着，
+// 换回原来的插件时填过的配置还在
 export interface PnxJob {
   key: number
   uuid: string
   name: string
-  pluginType: PluginType
+  pluginType: PluginType | null
   text: string
   deploy: PnxDeploy
 }
@@ -67,7 +69,8 @@ export interface PnxForm {
   stages: PnxStage[]
 }
 export type TplId = 'artifact' | 'github' | 'blank'
-// 草稿：表单、碰过的字段、是否已经点过提交、当前套用的模板、有没有改动、第几次打开、请求预览的设置
+// 草稿：表单、碰过的字段、是否已经点过提交、当前套用的模板、有没有改动、第几次打开、请求预览的设置，
+// 以及编辑器里选中的阶段或任务（它的 key；没有选中时是 null）
 export interface PnxDraft {
   F: PnxForm
   touched: Set<string>
@@ -77,13 +80,15 @@ export interface PnxDraft {
   visits: number
   pvFull: boolean
   pvOpen: boolean
+  sel: number | null
 }
 
 // 草稿只存在内存里：离开页面再回来还在，刷新页面就没有了；创建成功后作废。
 // sending 是正在提交的草稿和这次提交的结果（成功时是 null，失败时是错误）：点了“创建流水线”、服务端还没有回应时离开页面再回来，
 // 页面照样显示“正在检查并创建…”并等这次提交回应，不会用同一个 uuid 再提交一次
 export const PNX: { draft: PnxDraft | null; seq: number; sending: { draft: PnxDraft; done: Promise<ApiError | null> } | null } = { draft: null, seq: 0, sending: null }
-export const pnxJob = (name = '', type: PluginType = 'TEXT', text = '', deploy: Partial<PnxDeploy> = {}): PnxJob => ({ key: ++PNX.seq, uuid: uuid64(), name, pluginType: type, text, deploy: Object.assign({ instanceId: '', appName: '', deployScript: '', runAs: 'root', timeoutSeconds: '300' }, deploy) })
+// 不给插件类型时是还没有插件的任务（编辑器里用 + 新建的任务、空白草稿里的第一个任务）
+export const pnxJob = (name = '', type: PluginType | null = null, text = '', deploy: Partial<PnxDeploy> = {}): PnxJob => ({ key: ++PNX.seq, uuid: uuid64(), name, pluginType: type, text, deploy: Object.assign({ instanceId: '', appName: '', deployScript: '', runAs: 'root', timeoutSeconds: '300' }, deploy) })
 export const pnxStage = (name = '', chains?: PnxJob[][]): PnxStage => ({ key: ++PNX.seq, uuid: uuid64(), name, chains: chains || [[pnxJob()]] })
 // 默认的制品库：列表里的第一个（最新建的）；一个库也没有、或者列表没读到时没有
 const pnxDefaultRepo = (): Repo | null => (PNX_REPOS.list && PNX_REPOS.list[0]) || null
@@ -151,9 +156,9 @@ export function pnxBlankForm(): PnxForm {
     github: { subscriptionId: '', events: ['push', 'pull_request'], pullRequestActions: PR_ACTIONS.slice(), ignoreDeletePush: true },
     stages: [pnxStage()] }
 }
-// 新草稿：先套用“制品发布到 ECS”。整个草稿是响应式的，页面直接读写它
+// 新草稿：先套用“制品发布到 ECS”。整个草稿是响应式的，页面直接读写它。请求预览在“确认”分区里，默认收起
 export function pnxNewDraft(): PnxDraft {
-  const D: PnxDraft = { F: pnxBlankForm(), touched: new Set(), showAll: false, tpl: 'artifact', dirty: false, visits: 0, pvFull: false, pvOpen: true }
+  const D: PnxDraft = { F: pnxBlankForm(), touched: new Set(), showAll: false, tpl: 'artifact', dirty: false, visits: 0, pvFull: false, pvOpen: false, sel: null }
   PNX_TPL.artifact.apply(D.F)
   return reactive(D) as PnxDraft
 }
@@ -183,6 +188,77 @@ export function pnxTplMeta(id: TplId): string {
 
 // 字段路径：name、branchPattern、artifact.uploadName、github.subscriptionId、s.<阶段>.name、j.<阶段>.<链>.<任务>.<字段>
 export const jobAt = (F: PnxForm, path: string): PnxJob => { const p = path.split('.'); return F.stages[+p[1]].chains[+p[2]][+p[3]] }
+
+// 编辑器里可以给任务选的插件（后端的 pluginType）：每个任务正好一个插件。origin 表示只能用在这种触发来源的流水线里
+export interface PnxPlugin {
+  type: PluginType
+  title: string
+  icon: IconName
+  desc: string
+  origin?: TriggerOrigin
+}
+export const PNX_PLUGINS: PnxPlugin[] = [
+  { type: 'TEXT', title: '文本', icon: 'terminal', desc: '占位用的插件，总是立即成功。填的文本只随流水线保存，运行时不会打印出来。适合做检查点，或者先占个位置。' },
+  { type: 'VOLCANO_DEPLOY', title: '部署到 ECS', icon: 'server', desc: '用云助手把这次运行选中的制品放到一台火山引擎 ECS 实例上，再执行部署脚本。', origin: 'ARTIFACT' },
+]
+
+// 同一个阶段里并行的另一条任务链上，有部署到同一台实例、同一个应用的部署任务：创建时后端不拦，运行时后开始的那个
+// 拿不到主机上的部署锁而失败（VOLCANO_DEPLOY_LOCKED）。返回和 j.<si>.<ci>.<ji> 冲突的任务（所在链的序号和名称），
+// 同一条链里的任务一个接一个执行、不同阶段也不会同时运行，都不算冲突
+export function deployClashes(F: PnxForm, si: number, ci: number, ji: number): Array<{ ci: number; name: string }> {
+  const s = F.stages[si], j = s && s.chains[ci] ? s.chains[ci][ji] : undefined
+  if (!s || !j || j.pluginType !== 'VOLCANO_DEPLOY' || !j.deploy.instanceId || !j.deploy.appName) return []
+  const out: Array<{ ci: number; name: string }> = []
+  s.chains.forEach((c, cj) => {
+    if (cj === ci) return
+    c.forEach((o) => { if (o.pluginType === 'VOLCANO_DEPLOY' && o.deploy.instanceId === j.deploy.instanceId && o.deploy.appName === j.deploy.appName) out.push({ ci: cj, name: o.name }) })
+  })
+  return out
+}
+
+// 编辑器里的一个节点：阶段，或者某条任务链里的一个任务，带着它现在的位置
+export type PnxNode = { kind: 'stage'; si: number; s: PnxStage } | { kind: 'job'; si: number; ci: number; ji: number; s: PnxStage; j: PnxJob }
+// 按 key 找节点现在的位置：增删和移动之后位置会变，key 不变；已经删掉的节点找不到，返回 null
+export function nodeOf(F: PnxForm, key: number | null): PnxNode | null {
+  if (key === null) return null
+  for (let si = 0; si < F.stages.length; si++) {
+    const s = F.stages[si]
+    if (s.key === key) return { kind: 'stage', si, s }
+    for (let ci = 0; ci < s.chains.length; ci++) {
+      const ji = s.chains[ci].findIndex((j) => j.key === key)
+      if (ji >= 0) return { kind: 'job', si, ci, ji, s, j: s.chains[ci][ji] }
+    }
+  }
+  return null
+}
+// 字段路径属于哪个阶段或任务（它的 key）：编辑器只显示选中节点的输入框，要先选中它才能把焦点放到字段上。
+// 基本信息和触发源的字段不属于任何节点，返回 null
+export function keyOfPath(F: PnxForm, path: string): number | null {
+  const p = path.split('.')
+  if (p[0] === 's') return F.stages[+p[1]]?.key ?? null
+  if (p[0] === 'j') return F.stages[+p[1]]?.chains[+p[2]]?.[+p[3]]?.key ?? null
+  return null
+}
+// 节点在结构里的顺序（阶段从左到右，阶段里先是阶段本身，再按链、链里的顺序）：提交时有错误，选中第一个有错误的节点
+export function firstBadKey(F: PnxForm, E: Errors): number | null {
+  for (const k of Object.keys(E).sort(byPathOrder)) {
+    const key = keyOfPath(F, k)
+    if (key !== null) return key
+  }
+  return null
+}
+// 字段路径按结构里的位置排序：s.1.name 排在 j.1.0.0.name 前面，j.1.0.1 排在 j.1.1.0 前面，阶段 1 的都排在阶段 2 前面
+function byPathOrder(a: string, b: string): number {
+  const pos = (k: string): number[] => {
+    const p = k.split('.')
+    if (p[0] === 's') return [+p[1], -1, -1]
+    if (p[0] === 'j') return [+p[1], +p[2], +p[3]]
+    return [-1, -1, -1]
+  }
+  const x = pos(a), y = pos(b)
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]
+  return 0
+}
 type TopKey = 'name' | 'branchPattern'
 type SubKey = 'artifact' | 'github'
 // 读写字段的值（读是给计数用的）
@@ -232,6 +308,7 @@ export function validate(F: PnxForm): Errors {
     s.chains.forEach((c, ci) => c.forEach((j, ji) => {
       const k = `j.${si}.${ci}.${ji}`
       nameRule(k + '.name', j.name, '任务名称')
+      if (!j.pluginType) { E[k + '.plugin'] = '这个任务还没有插件，选好插件才能创建。'; return }
       if (j.pluginType === 'TEXT') {
         if (!j.text) E[k + '.text'] = 'TEXT 插件需要 text，留空会让后端返回 500。'
         else if (clen(j.text) > 64) E[k + '.text'] = `最多 64 个字符，现在是 ${clen(j.text)} 个。`
@@ -251,16 +328,19 @@ export function validate(F: PnxForm): Errors {
   return E
 }
 
-// 发给 POST /create/pipeline 的请求体（api/pipeline.ts 的 CreatePipelineRequest，键的顺序和静态页一样）里的一个任务
-type ReqJob = NonNullable<CreatePipelineRequest['stageConfigs']>[number]['jobConfigs'][number][number]
+// 发给 POST /create/pipeline 的请求体（api/pipeline.ts 的 CreatePipelineRequest，键的顺序和静态页一样）里的一个任务。
+// 页面生成的请求体里，还没有插件的任务 pluginType 是 null、pluginRaw 是空对象，请求预览照实显示；有这样的任务时校验不通过，
+// 不会提交，所以提交时可以把 PnxBody 当成 CreatePipelineRequest
+type ReqJob = Omit<NonNullable<CreatePipelineRequest['stageConfigs']>[number]['jobConfigs'][number][number], 'pluginType'> & { pluginType: PluginType | null }
+export type PnxBody = Omit<CreatePipelineRequest, 'stageConfigs'> & { stageConfigs?: Array<{ uuid: string; name: string; jobConfigs: ReqJob[][] }> }
 function deployRaw(d: PnxDeploy): Record<string, string | number> {
   const o: Record<string, string | number> = { instanceId: d.instanceId, appName: d.appName, deployScript: d.deployScript }
   if (d.runAs !== '') o.runAs = d.runAs
   if (d.timeoutSeconds !== '') o.timeoutSeconds = /^\d+$/.test(d.timeoutSeconds) ? Number(d.timeoutSeconds) : d.timeoutSeconds
   return o
 }
-export function requestBody(F: PnxForm): CreatePipelineRequest {
-  const b: CreatePipelineRequest = { uuid: F.uuid, name: F.name, triggerModel: F.triggerModel, triggerMatch: F.triggerMatch, triggerOrigin: F.triggerOrigin }
+export function requestBody(F: PnxForm): PnxBody {
+  const b: PnxBody = { uuid: F.uuid, name: F.name, triggerModel: F.triggerModel, triggerMatch: F.triggerMatch, triggerOrigin: F.triggerOrigin }
   if (F.triggerOrigin === 'GITHUB' && F.triggerModel === 'AUTOMATIC') b.branchPattern = F.branchPattern
   if (F.triggerOrigin === 'ARTIFACT') { const o: Record<string, unknown> = { repositoryId: F.artifact.repositoryId }; if (F.artifact.uploadName) o.uploadName = F.artifact.uploadName; b.originInfo = o }
   else {
@@ -272,7 +352,7 @@ export function requestBody(F: PnxForm): CreatePipelineRequest {
     o.ignoreDeletePush = g.ignoreDeletePush
     b.originInfo = o
   }
-  b.stageConfigs = F.stages.map((s) => ({ uuid: s.uuid, name: s.name, jobConfigs: s.chains.map((c) => c.map((j): ReqJob => ({ uuid: j.uuid, name: j.name, pluginType: j.pluginType, pluginRaw: j.pluginType === 'TEXT' ? { text: j.text } : deployRaw(j.deploy) }))) }))
+  b.stageConfigs = F.stages.map((s) => ({ uuid: s.uuid, name: s.name, jobConfigs: s.chains.map((c) => c.map((j): ReqJob => ({ uuid: j.uuid, name: j.name, pluginType: j.pluginType, pluginRaw: j.pluginType === 'TEXT' ? { text: j.text } : j.pluginType === 'VOLCANO_DEPLOY' ? deployRaw(j.deploy) : {} }))) }))
   return b
 }
 
@@ -296,6 +376,7 @@ export function pnxRules(F: PnxForm, E: Errors): PnxRule[] {
     { t: '流水线、阶段和任务的 <code>uuid</code> 都正好 64 个字符，互不重复', bad: idBad ? ['uuid'] : [] },
     { t: '流水线、阶段和任务的名称都是 10–64 个字符', bad: pick(/^name$|\.name$/) },
     { t: '至少一个阶段；每个阶段至少一条任务链，每条链至少一个任务', bad: shapeOk ? [] : ['name'] },
+    { t: '每个任务都选好了插件（<code>pluginType</code> 是 TEXT 或 VOLCANO_DEPLOY）', bad: pick(/\.plugin$/) },
     F.triggerOrigin === 'GITHUB'
       ? { t: 'GitHub：填写 <code>subscriptionId</code>（<code>events</code> 可以不选，不选按 push 和 pull_request 都监听）', bad: pick(/^github\./) }
       : { t: '制品库：选好 <code>repositoryId</code>；<code>uploadName</code> 留空，或 1–128 个合法字符且不含连续两个点（<code>..</code>）', bad: pick(/^artifact\./) },
@@ -310,10 +391,11 @@ export function pnxRules(F: PnxForm, E: Errors): PnxRule[] {
 // 把带 <code> 的说明切成几段：偶数位是文字，奇数位是代码（模板里分别渲染成文字和 <code>，不用 v-html）
 export const codeParts = (t: string): string[] => t.split(/<code>(.*?)<\/code>/)
 
-// 结构预览上方的计数：几个阶段、几个任务、几个部署
+// 编辑器上方的计数：几个阶段、几个任务、几个部署，还有几个任务没有插件
 export function structMeta(F: PnxForm): string {
   const jobs = F.stages.flatMap((s) => s.chains.flat()), dep = jobs.filter((j) => j.pluginType === 'VOLCANO_DEPLOY').length
-  return `${F.stages.length} 个阶段 · ${jobs.length} 个任务${dep ? ` · ${dep} 个部署` : ''}`
+  const none = jobs.filter((j) => !j.pluginType).length
+  return `${F.stages.length} 个阶段 · ${jobs.length} 个任务${dep ? ` · ${dep} 个部署` : ''}${none ? ` · ${none} 个还没有插件` : ''}`
 }
 // 错误属于哪个分区（分区导航上的计数）
 export const secOf = (k: string): '1' | '2' | '3' => (k === 'name' ? '1' : /^(artifact|github)\.|^branchPattern$/.test(k) ? '2' : '3')

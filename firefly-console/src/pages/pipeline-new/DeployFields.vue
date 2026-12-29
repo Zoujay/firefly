@@ -1,16 +1,17 @@
 <script setup lang="ts">
 // VOLCANO_DEPLOY 任务的配置（静态页的 deployFields）：实例、应用名、部署脚本（下面是可以插入的环境变量）、运行用户和超时。
-// j 是阶段这一块创建时的副本：输入框的值、部署脚本（和静态页一样写在标签里面）都只在创建时写进去，并且和静态页一样
+// j 是检查器创建时选中的那个任务：输入框的值、部署脚本（和静态页一样写在标签里面）都只在创建时写进去，并且和静态页一样
 // 经过 HTML 解析（见 html.ts）。
 // 应用名下面的目录也一样：静态页输入时想原地更新它，但选择器用的是整个字段路径（j.….appName），和 data-app-dir 的值
-// （j.…）对不上，所以实际上只在阶段这一块重画时才变，这里照样只在创建时取一次（应用名还没填时写一个占位）
+// （j.…）对不上，所以实际上只在整块重画时才变，这里照样只在创建时取一次（应用名还没填时写一个占位）
 import NoApiTag from '../../components/NoApiTag.vue'
 import CountSpan from './CountSpan.vue'
 import { usePnx } from './ctx'
 import { htmlText, htmlTextarea, vInitAttr } from './html'
 import { ENV_VARS, type PnxJob } from './pnx'
 
-const props = defineProps<{ k: string; id: string; j: PnxJob }>()
+// describedby：实例 ID 和应用名输入框额外关联的说明（检查器里并行部署冲突的提示），没有时不写 aria-describedby
+const props = defineProps<{ k: string; id: string; j: PnxJob; describedby?: string }>()
 const { errOf, inv } = usePnx()
 const script = htmlTextarea(props.j.deploy.deployScript)
 const appDir = htmlText(`/opt/firefly/${props.j.deploy.appName || '<appName>'}`)
@@ -29,6 +30,7 @@ const appDir = htmlText(`/opt/firefly/${props.j.deploy.appName || '<appName>'}`)
         autocomplete="off"
         spellcheck="false"
         :aria-invalid="inv(`${k}.instanceId`)"
+        :aria-describedby="describedby"
       >
       <div class="field-foot">
         <span class="err" :data-err="`${k}.instanceId`">{{ errOf(`${k}.instanceId`) }}</span>
@@ -46,6 +48,7 @@ const appDir = htmlText(`/opt/firefly/${props.j.deploy.appName || '<appName>'}`)
         autocomplete="off"
         spellcheck="false"
         :aria-invalid="inv(`${k}.appName`)"
+        :aria-describedby="describedby"
       >
       <div class="field-foot">
         <span class="err" :data-err="`${k}.appName`">{{ errOf(`${k}.appName`) }}</span>

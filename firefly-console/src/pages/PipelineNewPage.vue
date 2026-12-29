@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// 新建流水线（静态页的 pagePipelineNew）：先挑一个模板，再按需要修改；旁边实时画出阶段和任务链的结构，并生成发给后端的请求，
-// 规则清单按后端的规则检查。和静态页一样没有 watch：页面不轮询，执行的变化也不会让它刷新。
+// 新建流水线（静态页的 pagePipelineNew）：先挑一个模板，再按需要修改。阶段与任务用可视化编辑器搭：画布上点 + 添加阶段、
+// 任务链和任务，点阶段或任务在下面的检查器里改名称、给任务选插件（见 pipeline-new/PipelineCanvas.vue 和 NodeInspector.vue）。
+// 确认分区里是规则清单和发给后端的请求预览，规则按后端的规则检查。和静态页一样没有 watch：页面不轮询，执行的变化也不会让它刷新。
 // 打开页面时读制品库服务的制品库列表和显示的那个库的制品（都是次要数据，一共最多等 4 秒，读不到只影响“制品库”触发源这一块），
 // 提交时调用 POST /create/pipeline，再用 GET /pipeline?uuid= 读回编号。
-// 静态页用 innerHTML 重画的几块（模板卡片、触发源、阶段与任务、上传名按钮，以及 sync() 每次都重画的结构预览、规则清单、
-// 请求 JSON 和提交说明）在这里换一个 key 整块重新创建，焦点、动画和元素里的滚动位置都和静态页一样。一般换的是容器元素本身：
+// 静态页用 innerHTML 重画的几块（模板卡片、触发源、上传名按钮，以及 sync() 每次都重画的规则清单、请求 JSON 和提交说明）
+// 和编辑器的检查器在这里换一个 key 整块重新创建，焦点、动画和元素里的滚动位置都和静态页一样（画布直接跟着草稿走，不重画）。一般换的是容器元素本身：
 // Vue 逐个移走旧节点时，如果焦点在里面，Chrome 会在移到一半时排版、把窗口滚动位置夹到变矮的页面里，一次换掉整个容器就和
 // innerHTML 一样不会。请求 JSON 和提交说明只换里面的内容：<pre> 要保留自己的滚动位置，提交说明是一直都在的 aria-live 区域。
 // 静态页原地更新的（错误、计数、aria-invalid、按钮状态、分区导航）直接跟着数据走；输入框的值只在创建时写进去（见
@@ -14,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref,
 import { listAllRepositories, listArtifacts, type Artifact } from '../api/artifact'
 import { errorText } from '../api/errors'
 import { attempt, SECONDARY_TIMEOUT_MS, type ApiError } from '../api/http'
-import { createPipeline, getPipelineByUuid, type PluginType, type TriggerMatch, type TriggerMode, type TriggerOrigin } from '../api/pipeline'
+import { createPipeline, getPipelineByUuid, type CreatePipelineRequest, type PluginType, type TriggerMatch, type TriggerMode, type TriggerOrigin } from '../api/pipeline'
 import ApiTag from '../components/ApiTag.vue'
 import Icon from '../components/Icon.vue'
 import JsonHtml from '../components/JsonHtml.vue'
@@ -31,19 +32,20 @@ import { refreshTreeCounts, renderTree } from '../shell/tree'
 import CountSpan from './pipeline-new/CountSpan.vue'
 import { PNX_CTX, type LinkNote, type PnxGen, type Synced } from './pipeline-new/ctx'
 import { vInitAttr } from './pipeline-new/html'
+import NodeInspector from './pipeline-new/NodeInspector.vue'
+import PipelineCanvas from './pipeline-new/PipelineCanvas.vue'
 import {
-  DEFAULT_SCRIPT, getField, jobAt, lenOf, PNX, PNX_REPOS, PNX_TPL, pnxApplyRepoFix, pnxBlankForm, pnxJob, pnxNewDraft, pnxRepoFix, pnxRules, pnxStage, pnxTplMeta,
-  PR_ACTIONS, repoArtifacts, requestBody, secOf, setField, structMeta, TPL_IDS, uploadNamesOf, validate, type Errors, type PnxDraft, type PnxForm, type TplId,
+  DEFAULT_SCRIPT, firstBadKey, getField, keyOfPath, lenOf, nodeOf, PNX, PNX_REPOS, PNX_TPL, pnxApplyRepoFix, pnxBlankForm, pnxJob, pnxNewDraft, pnxRepoFix, pnxRules,
+  pnxStage, pnxTplMeta, PR_ACTIONS, repoArtifacts, requestBody, secOf, setField, structMeta, TPL_IDS, uploadNamesOf, validate, type Errors, type PnxDraft, type PnxForm,
+  type TplId,
 } from './pipeline-new/pnx'
 import RuleList from './pipeline-new/RuleList.vue'
-import StageList from './pipeline-new/StageList.vue'
-import StructList from './pipeline-new/StructList.vue'
 import TplCards from './pipeline-new/TplCards.vue'
 import TriggerFields from './pipeline-new/TriggerFields.vue'
 
 const { query } = usePage(() => ({
   title: '新建流水线', nav: 'pipeline-new', crumbs: [['流水线', '#/pipelines'], ['新建流水线']], wide: true,
-  api: { level: 'yes', title: '新建流水线', uses: [[apiRef('POST', '/create/pipeline'), '创建，响应体是 uuid 原文'], [apiRef('GET', '/pipeline?uuid={uuid}'), '创建后读回数字 id'], [apiRef('GET', '/api/pipelines?page=1&size=1'), '创建后重新读导航树上的流水线总数'], [apiRef('GET', '/api/artifacts/repositories', 9998), '选择制品库（另一个服务）'], [apiRef('GET', '/api/artifacts/repositories/{id}/artifacts?size=100', 9998), '上传名按钮和模板']], missing: ['打包后的服务只返回 Spring 默认错误体，没有字段级错误，所以校验和规则清单都在浏览器里做', '没有接口给出脚本字节上限、超时范围、允许的实例和 selectable-limit，只能写死', '没有列出 ECS 实例的接口，instanceId 要手动填写', '没有列出 GitHub 订阅的接口，subscriptionId 要手动填写', '没有模板和草稿接口：模板写在页面里，草稿只存在内存里', '流水线创建后不能修改或删除'] },
+  api: { level: 'yes', title: '新建流水线', uses: [[apiRef('POST', '/create/pipeline'), '创建，响应体是 uuid 原文'], [apiRef('GET', '/pipeline?uuid={uuid}'), '创建后读回数字 id'], [apiRef('GET', '/api/pipelines?page=1&size=1'), '创建后重新读导航树上的流水线总数'], [apiRef('GET', '/api/artifacts/repositories', 9998), '选择制品库（另一个服务）'], [apiRef('GET', '/api/artifacts/repositories/{id}/artifacts?size=100', 9998), '上传名按钮和模板']], missing: ['打包后的服务只返回 Spring 默认错误体，没有字段级错误，所以校验和规则清单都在浏览器里做', '没有接口给出脚本字节上限、超时范围、允许的实例和 selectable-limit，只能写死', '没有列出插件的接口：可选的插件（TEXT、VOLCANO_DEPLOY）和它们的配置项写在页面里','没有列出 ECS 实例的接口，instanceId 要手动填写', '没有列出 GitHub 订阅的接口，subscriptionId 要手动填写', '没有模板和草稿接口：模板写在页面里，草稿只存在内存里', '流水线创建后不能修改或删除'] },
 }))
 
 // 离开页面时中止的信号：打开页面时的读取、之后读制品的请求都带着它
@@ -115,7 +117,7 @@ const TPL_META = Object.fromEntries(TPL_IDS.map((id) => [id, pnxTplMeta(id)])) a
 const gen = reactive<PnxGen>({ tpls: 0, trig: 0, stages: 0, chips: 0, sync: 0 })
 const computeSync = (): Synced => { const E = validate(F); return { E, body: requestBody(F), rules: pnxRules(F, E) } }
 const synced = shallowRef<Synced>(computeSync())
-// 静态页的 sync()：重新校验，重画结构预览、规则清单、请求预览和提交说明（错误、计数和分区导航跟着 synced 更新）
+// 静态页的 sync()：重新校验，重画规则清单、请求预览和提交说明（画布上的错误、字段的错误、计数和分区导航跟着 synced 更新）
 function sync(): Errors {
   synced.value = computeSync()
   gen.sync += 1
@@ -144,6 +146,8 @@ const navSt = computed(() => {
   })) as Record<string, { c: number; cls: string; title: string }>
 })
 const sMeta = computed(() => structMeta(F))
+// 检查器的 key：选中的节点变了、或者结构变了（gen.stages）就整块重新创建，输入框的 id 和字段路径跟着节点现在的位置走
+const inspKey = computed(() => `${D.sel ?? 'none'}-${gen.stages}`)
 const pvSize = computed(() => fmtSize(bytesOf(JSON.stringify(synced.value.body, null, 2))))
 // 提交说明：静态页每次 sync 都重写它的 innerHTML。模板里套一层只有一项、key 是 gen.sync 的 v-for，每次 sync 都重新创建
 // 里面的内容，外面的 <p>（aria-live 区域）一直保留
@@ -156,7 +160,6 @@ const summary = computed(() => {
 
 const headEl = ref<HTMLElement | null>(null)
 const navEl = ref<HTMLElement | null>(null)
-const railEl = ref<HTMLElement | null>(null)
 // 静态页的 root：外壳渲染的 div.page（挂载后才有）
 let root: HTMLElement | null = null
 const $ = <T extends Element = HTMLElement>(sel: string): T | null => (root ? root.querySelector<T>(sel) : null)
@@ -239,12 +242,7 @@ async function onChange(e: Event) {
     if (t.checked) pa.push(name); else pa.splice(pa.indexOf(name), 1)
     pa.sort((a, b) => PR_ACTIONS.indexOf(a) - PR_ACTIONS.indexOf(b))
   } else if (t.matches('[data-ignore]')) F.github.ignoreDeletePush = t.checked
-  else if (t.matches('[data-pt]')) {
-    const j = jobAt(F, t.dataset.pt || '')
-    j.pluginType = t.value as PluginType
-    if (t.value === 'VOLCANO_DEPLOY' && !j.deploy.deployScript) j.deploy.deployScript = DEFAULT_SCRIPT
-    gen.stages += 1; again = `[data-pt="${t.dataset.pt}"][value="${t.value}"]`
-  } else return
+  else return
   D.dirty = true
   sync()
   if (t.matches('[data-origin-f]')) ensureArtifacts()
@@ -262,7 +260,7 @@ function applyTpl(id: string) {
   if (!t) return
   const go = () => {
     t.apply(F)
-    D.tpl = id as TplId; D.dirty = false; D.showAll = false; touched.clear()
+    D.tpl = id as TplId; D.dirty = false; D.showAll = false; D.sel = null; touched.clear()
     setValue('#f-name', F.name)
     gen.trig += 1; gen.stages += 1; gen.tpls += 1
     sync()
@@ -275,7 +273,7 @@ function applyTpl(id: string) {
 function resetDraft() {
   const go = () => {
     Object.assign(F, pnxBlankForm())
-    D.tpl = null; D.dirty = false; D.showAll = false; touched.clear()
+    D.tpl = null; D.dirty = false; D.showAll = false; D.sel = null; touched.clear()
     setValue('#f-name', ''); setValue('#f-uuid', F.uuid)
     resumed.value = false
     gen.trig += 1; gen.stages += 1; gen.tpls += 1
@@ -307,36 +305,114 @@ function spy() {
   navCur.value = cur
 }
 const onScroll = () => { if (!spyRaf) spyRaf = requestAnimationFrame(spy) }
-// 规则清单里“去修改”：标记为碰过，让错误显示出来，再滚到那个字段
+// 规则清单里“去修改”：标记为碰过，让错误显示出来，再滚到那个字段。阶段和任务的字段只在选中它时才在检查器里，所以先选中它
 async function focusKey(k: string) {
   touched.add(k)
+  const key = keyOfPath(F, k)
+  if (key !== null) D.sel = key
   sync()
   await nextTick()
+  if (key !== null) revealNode(key)
   let el: HTMLElement | null = k === 'uuid' ? $('#f-uuid') : $(`[data-f="${CSS.escape(k)}"]`)
-  if (!el) {
-    const er = $(`[data-err="${CSS.escape(k)}"]`)
-    const box = er && er.closest<HTMLElement>('.field, .job, .stage-card')
-    el = box && (box.querySelector<HTMLElement>('input:not(:disabled), textarea, select') || box)
-  }
+  if (!el) el = focusableOfErr($(`[data-err="${CSS.escape(k)}"]`))
   if (!el) return
   el.scrollIntoView({ behavior: 'smooth', block: 'center' })
   el.focus({ preventScroll: true })
 }
-async function onAct(b: HTMLElement) {
+// 一条错误提示对应的、可以放焦点的元素：它所在的字段或插件那一块里第一个能操作的输入框或按钮
+// （任务还没有插件、插件类型不允许时没有对应的输入框，放到插件的按钮上）；都没有时是那一块本身
+function focusableOfErr(er: Element | null): HTMLElement | null {
+  const box = er && er.closest<HTMLElement>('.field, .pe-plugin')
+  return box && (box.querySelector<HTMLElement>('input:not(:disabled), textarea, select, button:not(:disabled)') || box)
+}
+// 画布放不下、在卡片里横向滚动时，让选中的节点露出来：只横向滚动画布，不动页面的纵向位置
+function revealNode(key: number | null): void {
+  const box = $('.pe-scroll'), el = key === null ? null : $(`.pe [data-key="${key}"]`)
+  if (!box || !el) return
+  const b = box.getBoundingClientRect(), r = el.getBoundingClientRect()
+  if (r.left < b.left + 8) box.scrollLeft -= b.left + 8 - r.left
+  else if (r.right > b.right - 8) box.scrollLeft += r.right - (b.right - 8)
+}
+// 选中画布上的一个阶段或任务：检查器换成它的设置（检查器的 key 跟着变，整块重新创建）。
+// 用键盘按的（点击事件的 detail 是 0）把焦点放进检查器里第一个能操作的元素，不用再按很多次 Tab 才到检查器；
+// 用鼠标点的焦点留在画布上，检查器的开头在窗口下沿附近或者更下面时，把页面往上滚一点露出它
+async function selectNode(key: number, byKey: boolean): Promise<void> {
+  if (!nodeOf(F, key)) return
+  D.sel = key
+  await nextTick()
+  revealNode(key)
+  const box = $('#pe-insp')
+  if (!box) return
+  if (byKey) { box.querySelector<HTMLElement>('input:not(:disabled), textarea, button:not(:disabled)')?.focus(); return }
+  const top = box.getBoundingClientRect().top
+  if (top > innerHeight - 120) window.scrollBy({ top: top - innerHeight + 240, behavior: 'smooth' })
+}
+// 碰过的字段按字段路径记，阶段和任务的路径里带着它们现在的位置。增删和移动之后位置会变：先按节点的 key 记下每个碰过的字段，
+// 结构改完再换成节点新位置的路径；删掉的节点的字段不再算碰过。不这样做的话，错误会显示在挪到这个位置的别的节点上，
+// 甚至显示在刚加的新节点上
+type TouchedAt = { path: string; key: number | null; field: string }
+function touchedNow(): TouchedAt[] {
+  return [...touched].map((path) => {
+    const p = path.split('.')
+    return { path, key: keyOfPath(F, path), field: p[0] === 's' ? p.slice(2).join('.') : p[0] === 'j' ? p.slice(4).join('.') : '' }
+  })
+}
+function retouch(list: TouchedAt[]): void {
+  touched.clear()
+  for (const t of list) {
+    if (!/^[sj]\./.test(t.path)) { touched.add(t.path); continue }
+    const n = nodeOf(F, t.key)
+    if (n) touched.add(n.kind === 'stage' ? `s.${n.si}.${t.field}` : `j.${n.si}.${n.ci}.${n.ji}.${t.field}`)
+  }
+}
+async function onAct(b: HTMLElement, byKey = false) {
   const a = b.dataset.act, si = Number(b.dataset.si), ci = Number(b.dataset.ci), ji = Number(b.dataset.ji)
   const s = F.stages[si], chain = s && s.chains[ci]
-  let focusSel = ''
-  if (a === 'stage-add') { F.stages.push(pnxStage()); focusSel = `#f-s${F.stages.length - 1}` }
-  else if (a === 'stage-del') F.stages.splice(si, 1)
-  else if (a === 'stage-up') move(F.stages, si, -1)
-  else if (a === 'stage-down') move(F.stages, si, 1)
-  else if (a === 'chain-add') { s.chains.push([pnxJob()]); focusSel = `#f-j${si}-${s.chains.length - 1}-0-name` }
-  else if (a === 'chain-del') s.chains.splice(ci, 1)
-  else if (a === 'job-add') { chain.push(pnxJob()); focusSel = `#f-j${si}-${ci}-${chain.length - 1}-name` }
-  else if (a === 'job-del') { chain.splice(ji, 1); if (!chain.length) s.chains.splice(ci, 1) }
-  else if (a === 'job-up') move(chain, ji, -1)
-  else if (a === 'job-down') move(chain, ji, 1)
-  else if (a === 'regen') {
+  // 做完之后焦点放到哪里（选择器）；other 是它不在或者被禁用时放的地方（移到头或尾之后，同方向的按钮会禁用）
+  let focusSel = '', other = ''
+  // 改结构之前按节点记下碰过的字段（见 retouch）
+  const was = touchedNow()
+  if (a === 'sel') { void selectNode(Number(b.dataset.key), byKey); return }
+  // 添加的阶段、任务链和任务：选中新的节点，焦点放到它的名称输入框（新任务还没有插件，检查器里接着就是插件选择）
+  if (a === 'stage-add') { const ns = pnxStage(); F.stages.push(ns); D.sel = ns.key; focusSel = `#f-s${F.stages.length - 1}` }
+  else if (a === 'stage-del') {
+    F.stages.splice(si, 1)
+    // 删掉的是选中的阶段：不再选中任何节点，焦点放到画布上现在排在这个位置的阶段（删的是最后一个时是前一个阶段）
+    if (!nodeOf(F, D.sel)) D.sel = null
+    focusSel = `.pe-sh[data-key="${F.stages[Math.min(si, F.stages.length - 1)].key}"]`
+  } else if (a === 'stage-up' || a === 'stage-down') {
+    move(F.stages, si, a === 'stage-up' ? -1 : 1)
+    focusSel = `#pe-insp [data-act="${a}"]`; other = `#pe-insp [data-act="${a === 'stage-up' ? 'stage-down' : 'stage-up'}"]`
+  } else if (a === 'chain-add') { const nj = pnxJob(); s.chains.push([nj]); D.sel = nj.key; focusSel = `#f-j${si}-${s.chains.length - 1}-0-name` }
+  else if (a === 'chain-del') {
+    s.chains.splice(ci, 1)
+    // 选中的任务在删掉的链里：改成选中这个阶段，焦点放到画布上这个阶段的标题
+    if (!nodeOf(F, D.sel)) D.sel = s.key
+    focusSel = `.pe-sh[data-key="${s.key}"]`
+  } else if (a === 'job-add') { const nj = pnxJob(); chain.push(nj); D.sel = nj.key; focusSel = `#f-j${si}-${ci}-${chain.length - 1}-name` }
+  else if (a === 'job-del') {
+    chain.splice(ji, 1)
+    if (!chain.length) s.chains.splice(ci, 1)
+    // 删掉的是选中的任务：改成选中它所在的阶段，焦点放到画布上这个阶段的标题
+    if (!nodeOf(F, D.sel)) D.sel = s.key
+    focusSel = `.pe-sh[data-key="${s.key}"]`
+  } else if (a === 'job-up' || a === 'job-down') {
+    move(chain, ji, a === 'job-up' ? -1 : 1)
+    focusSel = `#pe-insp [data-act="${a}"]`; other = `#pe-insp [data-act="${a === 'job-up' ? 'job-down' : 'job-up'}"]`
+  } else if (a === 'plugin-set') {
+    // 给任务选插件：部署插件第一次选上时填一份示例脚本（和原来切换插件类型时一样），焦点放到插件的第一个输入框
+    const j = chain[ji], t = b.dataset.pt as PluginType
+    j.pluginType = t
+    if (t === 'VOLCANO_DEPLOY' && !j.deploy.deployScript) j.deploy.deployScript = DEFAULT_SCRIPT
+    D.sel = j.key
+    focusSel = t === 'TEXT' ? `#f-j${si}-${ci}-${ji}-text` : `#f-j${si}-${ci}-${ji}-inst`
+  } else if (a === 'plugin-clear') {
+    // 更换插件：任务回到还没有插件的样子，检查器里显示插件选择；text 和 deploy 留着，换回原来的插件时配置还在
+    const j = chain[ji]
+    j.pluginType = null
+    D.sel = j.key
+    focusSel = '#pe-insp .pe-pick:not(:disabled)'
+  } else if (a === 'regen') {
     F.uuid = uuid64()
     F.stages.forEach((x) => { x.uuid = uuid64(); x.chains.flat().forEach((j) => { j.uuid = uuid64() }) })
     setValue('#f-uuid', F.uuid)
@@ -352,21 +428,28 @@ async function onAct(b: HTMLElement) {
   else if (a === 'reset') { resetDraft(); return }
   else return
   D.dirty = true
+  retouch(was)
   gen.stages += 1
   sync()
-  if (focusSel) { await nextTick(); $(focusSel)?.focus() }
+  if (focusSel) {
+    await nextTick()
+    revealNode(D.sel)
+    const el = $<HTMLButtonElement>(focusSel)
+    const to = el && !el.disabled ? el : other ? $<HTMLButtonElement>(other) : null
+    to?.focus()
+  }
 }
-// 页面上的点击（静态页挂在 root 上的那个监听）：分区导航、结构预览、规则清单、按钮、上传名、环境变量
+// 页面上的点击（静态页挂在 root 上的那个监听）：分区导航（画布上的触发源节点也是）、规则清单、按钮（画布和检查器里的
+// 按钮也在这里处理）、上传名、环境变量。用键盘按下画布上有焦点的节点时（点击事件的 detail 是 0，焦点就在这个按钮上）
+// 焦点会移进检查器；脚本触发的点击焦点不在按钮上，不移动焦点
 function onClick(e: MouseEvent) {
   const tg = e.target as Element
   const nv = tg.closest<HTMLElement>('[data-pnx-go]')
   if (nv) { goSec(nv.dataset.pnxGo || ''); return }
-  const fo = tg.closest<HTMLElement>('[data-pnx-focus]')
-  if (fo) { const el = $(fo.dataset.pnxFocus || ''); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus({ preventScroll: true }) } return }
   const fx = tg.closest<HTMLElement>('[data-pnx-fix]')
   if (fx) { void focusKey(fx.dataset.pnxFix || ''); return }
   const b = tg.closest<HTMLButtonElement>('[data-act]')
-  if (b && !b.disabled && root && root.contains(b)) { void onAct(b); return }
+  if (b && !b.disabled && root && root.contains(b)) { void onAct(b, e.detail === 0 && document.activeElement === b); return }
   const ch = tg.closest<HTMLElement>('[data-upload-name]')
   if (ch) { F.artifact.uploadName = ch.dataset.uploadName || ''; D.dirty = true; setValue('#f-upload', F.artifact.uploadName); sync(); return }
   const ins = tg.closest<HTMLElement>('[data-insert]')
@@ -386,9 +469,16 @@ async function submit() {
   const E = sync(), n = Object.keys(E).length
   if (n) {
     toast(`还有 ${n} 处需要修改，已经在表单里标出来了`, 'bad')
+    // 阶段和任务的字段只在选中它时才在检查器里：选中的节点自己没有错误时，改成选中第一个有错误的阶段或任务
+    // （画布上有错误的节点也都描红了）
+    const cur = D.sel
+    const curBad = cur !== null && Object.keys(E).some((k) => keyOfPath(F, k) === cur)
+    if (!curBad) { const key = firstBadKey(F, E); if (key !== null) D.sel = key }
     await nextTick()
+    revealNode(D.sel)
     const first = $('[aria-invalid="true"]') || $('.err:not(:empty)')
-    if (first) { first.scrollIntoView({ behavior: 'smooth', block: 'center' }); first.focus({ preventScroll: true }) }
+    const el = first && (first.matches('input, textarea, select') ? first : focusableOfErr(first))
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus({ preventScroll: true }) }
     return
   }
   // 请求按校验通过那一刻的表单发出：之后整页不能再改（inert），直到服务端回应（创建时它还要远程检查制品库和 ECS 实例）
@@ -400,7 +490,8 @@ async function submit() {
 // 发出创建请求、等服务端回应，再处理草稿、导航树和提示：这些不管页面还在不在都要做（离开页面时请求不取消，PNX.sending 记着它）。
 // 结果交给等着它的页面（follow）：成功时是 null，失败时是错误。只用参数和模块里的状态，不碰这个页面实例
 async function create(draft: PnxDraft, S: PnxForm): Promise<ApiError | null> {
-  const r = await attempt(() => createPipeline(requestBody(S)))
+  // 校验通过时每个任务都有插件，页面生成的请求体就是接口要的形状（见 pnx.ts 的 PnxBody）
+  const r = await attempt(() => createPipeline(requestBody(S) as CreatePipelineRequest))
   if (!r.ok) {
     PNX.sending = null
     toast(errorText(r.error), 'bad', 6000)
@@ -444,31 +535,15 @@ async function follow(done: Promise<ApiError | null>): Promise<void> {
 // 打开页面时草稿正在提交：接着等它
 if (sending) void follow(sending)
 
-// 右栏放不下时底部渐隐：滚动、改变窗口大小、内容变化时都重新判断
-const railFadeOn = ref(false)
-function railFade() {
-  const rail = railEl.value
-  if (rail && rail.isConnected) railFadeOn.value = rail.scrollHeight - rail.scrollTop - rail.clientHeight > 2
-}
-let railRo: ResizeObserver | null = null
 onMounted(() => {
   root = headEl.value ? headEl.value.parentElement : null
   // 打开页面时就在等提交的回应（见 follow）：挂载之后整页才能设成 inert
   if (root && busy.value) root.inert = true
   window.addEventListener('scroll', onScroll, { passive: true })
   spy()
-  const rail = railEl.value
-  window.addEventListener('resize', railFade, { passive: true })
-  if (rail) {
-    railRo = new ResizeObserver(railFade)
-    Array.from(rail.children).forEach((c) => railRo?.observe(c))
-  }
-  railFade()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onScroll)
-  window.removeEventListener('resize', railFade)
-  if (railRo) railRo.disconnect()
   if (spyRaf) cancelAnimationFrame(spyRaf)
 })
 </script>
@@ -480,7 +555,7 @@ onBeforeUnmount(() => {
   <header ref="headEl" class="ph">
     <div class="ph-eyebrow">流水线</div>
     <h1 class="ph-title">新建流水线 <ApiTag m="POST" path="/create/pipeline" /></h1>
-    <p class="ph-lede">先挑一个模板，再按需要修改。旁边会实时画出阶段和任务链的结构，并生成发给后端的请求；所有限制都按后端的规则检查。</p>
+    <p class="ph-lede">先挑一个模板，再按需要修改：在“阶段与任务”里点 + 添加阶段、任务链和任务，点一个任务给它选插件。所有限制都按后端的规则检查，提交前可以在“确认”里看发给后端的请求。</p>
   </header>
   <div v-if="resumed" class="callout pnx-note" id="pnx-resume" @click="onClick">
     <Icon name="info" />
@@ -512,15 +587,6 @@ onBeforeUnmount(() => {
       </span>
     </button>
   </nav>
-  <section class="card pnx-card pnx-struct-top" aria-labelledby="pnx-st-t2" @click="onClick">
-    <div class="pnx-card-h">
-      <h2 class="card-title" id="pnx-st-t2">结构预览</h2>
-      <span class="pnx-card-m" data-pnx-struct-m>{{ sMeta }}</span>
-    </div>
-    <div :key="gen.sync" data-pnx-struct>
-      <StructList />
-    </div>
-  </section>
   <div class="pnx-layout" @click="onClick">
     <form
       id="pf"
@@ -581,13 +647,14 @@ onBeforeUnmount(() => {
       <section class="card form-sec pnx-sec" data-pnx-sec="3" aria-labelledby="pnx-h3">
         <div class="fs-head">
           <span class="fs-no">3</span>
-          <div>
-            <h2 class="fs-title" id="pnx-h3">阶段与任务</h2>
-            <p class="fs-sub">阶段按顺序执行；同一阶段的任务链并行，链内任务一个接一个。每条链的最后一个任务都成功，阶段才算成功。</p>
+          <div style="min-width:0">
+            <h2 class="fs-title" id="pnx-h3">阶段与任务 <span class="pe-meta">{{ sMeta }}</span></h2>
+            <p class="fs-sub">阶段从左到右依次执行；同一阶段的任务链并行，链内任务一个接一个。每条链的最后一个任务都成功，阶段才算成功。每个任务正好一个插件。</p>
           </div>
         </div>
-        <div id="stages" :key="gen.stages">
-          <StageList />
+        <PipelineCanvas />
+        <div id="pe-insp" class="pe-insp-wrap" :key="inspKey">
+          <NodeInspector />
         </div>
       </section>
       <section class="card form-sec pnx-sec" data-pnx-sec="4" aria-labelledby="pnx-h4">
@@ -601,6 +668,32 @@ onBeforeUnmount(() => {
         <ul class="pnx-checks" id="pnx-checks" :key="gen.sync" aria-label="后端规则检查">
           <RuleList :rules="synced.rules" />
         </ul>
+        <div class="pnx-pv" role="group" aria-labelledby="pnx-pv-t">
+          <div class="pnx-pv-head">
+            <button
+              type="button"
+              class="pnx-pv-tog"
+              data-act="pv-toggle"
+              :aria-expanded="D.pvOpen"
+              aria-controls="pnx-pv-body"
+            >
+              <Icon name="chevR" />
+              <span class="card-title" id="pnx-pv-t">请求预览</span>
+            </button>
+            <span class="pnx-pv-size" id="pnx-pv-size">{{ pvSize }}</span>
+            <span class="spacer"></span>
+            <button type="button" class="btn sm ghost" data-act="pv-full" :aria-pressed="D.pvFull">{{ D.pvFull ? '折叠 uuid' : '显示完整' }}</button>
+            <button type="button" class="btn sm" data-act="copy-json"><Icon name="copy" />复制</button>
+          </div>
+          <div class="pnx-pv-body" id="pnx-pv-body" :hidden="!D.pvOpen">
+            <div class="pnx-pv-meta">
+              <span>POST /create/pipeline（经同源代理转到 :9999）</span>
+              <span>Content-Type: application/json</span>
+            </div>
+            <pre class="code pnx-json" id="pv-json" tabindex="0" aria-label="请求体 JSON"><JsonHtml :key="gen.sync" :value="synced.body" fold :full="D.pvFull" /></pre>
+            <p class="pnx-pv-foot">uuid、repositoryId 这类长标识默认只显示前 8 位，悬停看完整的值，复制的总是完整的 JSON。成功时返回 200，响应体是 uuid 原文，用 <code>response.text()</code> 读取，再调用 <code>GET /pipeline?uuid=</code> 取得数字 id。创建时会远程检查制品库和 ECS 实例，可能要等几秒。</p>
+          </div>
+        </div>
         <div class="pnx-submit">
           <p class="help" id="pf-summary" aria-live="polite">
             <template v-for="g in [gen.sync]" :key="g">
@@ -619,43 +712,5 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </form>
-    <aside ref="railEl" :class="['pnx-rail', { 'fade-b': railFadeOn }]" aria-label="结构和请求预览" @scroll.passive="railFade">
-      <section class="card pnx-card pnx-struct-side" aria-labelledby="pnx-st-t">
-        <div class="pnx-card-h">
-          <h2 class="card-title" id="pnx-st-t">结构预览</h2>
-          <span class="pnx-card-m" data-pnx-struct-m>{{ sMeta }}</span>
-        </div>
-        <div :key="gen.sync" data-pnx-struct>
-          <StructList />
-        </div>
-        <p class="pnx-card-n">阶段从上到下依次执行；同一阶段的任务链（A、B…）并行，链内任务按箭头顺序执行。点一项可以跳到对应的输入框。</p>
-      </section>
-      <section class="card pnx-pv" aria-labelledby="pnx-pv-t">
-        <div class="pnx-pv-head">
-          <button
-            type="button"
-            class="pnx-pv-tog"
-            data-act="pv-toggle"
-            :aria-expanded="D.pvOpen"
-            aria-controls="pnx-pv-body"
-          >
-            <Icon name="chevR" />
-            <span class="card-title" id="pnx-pv-t">请求预览</span>
-          </button>
-          <span class="pnx-pv-size" id="pnx-pv-size">{{ pvSize }}</span>
-          <span class="spacer"></span>
-          <button type="button" class="btn sm ghost" data-act="pv-full" :aria-pressed="D.pvFull">{{ D.pvFull ? '折叠 uuid' : '显示完整' }}</button>
-          <button type="button" class="btn sm" data-act="copy-json"><Icon name="copy" />复制</button>
-        </div>
-        <div class="pnx-pv-body" id="pnx-pv-body" :hidden="!D.pvOpen">
-          <div class="pnx-pv-meta">
-            <span>POST /create/pipeline（经同源代理转到 :9999）</span>
-            <span>Content-Type: application/json</span>
-          </div>
-          <pre class="code pnx-json" id="pv-json" tabindex="0" aria-label="请求体 JSON"><JsonHtml :key="gen.sync" :value="synced.body" fold :full="D.pvFull" /></pre>
-          <p class="pnx-pv-foot">uuid、repositoryId 这类长标识默认只显示前 8 位，悬停看完整的值，复制的总是完整的 JSON。成功时返回 200，响应体是 uuid 原文，用 <code>response.text()</code> 读取，再调用 <code>GET /pipeline?uuid=</code> 取得数字 id。创建时会远程检查制品库和 ECS 实例，可能要等几秒。</p>
-        </div>
-      </section>
-    </aside>
   </div>
 </template>
