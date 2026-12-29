@@ -52,14 +52,35 @@ public class VolcanoDeploymentQueryService {
     @Transactional(readOnly = true)
     public VolcanoDeploymentsResponse getDeployments(Long pipelineBuildId) {
         Optional<PipelineBuild> pipelineBuild = pipelineBuildDao.findById(pipelineBuildId);
-        List<VolcanoDeployBuildEntity> builds =
-            buildDao.findByPipelineBuildIdOrderByJobBuildIdAscExecutionAttemptDesc(
-                pipelineBuildId);
-        if (pipelineBuild.isEmpty() || builds.isEmpty()) {
+        List<Deployment> deployments = findDeployments(pipelineBuildId);
+        if (pipelineBuild.isEmpty() || deployments.isEmpty()) {
             throw new VolcanoException(
                 HttpStatus.NOT_FOUND,
                 VolcanoErrorCodes.DEPLOYMENT_NOT_FOUND,
                 "Pipeline build has no deployment: " + pipelineBuildId);
+        }
+        return new VolcanoDeploymentsResponse(
+            pipelineBuildId,
+            pipelineBuild.get().getPipelineStatus(),
+            pipelineBuild.get().getExecutionAttempt(),
+            artifactDeliveryService
+                .findSelectedArtifact(pipelineBuildId)
+                .map(Artifact::from)
+                .orElse(null),
+            deployments);
+    }
+
+    /**
+     * 一次构建的部署记录：每个部署 Job 每次尝试一条，按 jobBuildId 从小到大、尝试从大到小排列，所以
+     * 每个 Job 的第一条是当前的。构建不存在或者没有部署 Job 时是空列表，不抛异常；执行详情接口也用它。
+     */
+    @Transactional(readOnly = true)
+    public List<Deployment> findDeployments(Long pipelineBuildId) {
+        List<VolcanoDeployBuildEntity> builds =
+            buildDao.findByPipelineBuildIdOrderByJobBuildIdAscExecutionAttemptDesc(
+                pipelineBuildId);
+        if (builds.isEmpty()) {
+            return List.of();
         }
 
         Map<Long, VolcanoDeployConfigEntity> configs =
@@ -78,23 +99,12 @@ public class VolcanoDeploymentQueryService {
                 .stream()
                 .collect(Collectors.toMap(JobModel::getId, JobModel::getJobName));
 
-        List<Deployment> deployments =
-            builds.stream()
-                .map(
-                    build -> {
-                        VolcanoDeployConfigEntity config = configs.get(build.getPluginId());
-                        return Deployment.from(
-                            build, config, jobNames.get(config.getJobConfigId()));
-                    })
-                .toList();
-        return new VolcanoDeploymentsResponse(
-            pipelineBuildId,
-            pipelineBuild.get().getPipelineStatus(),
-            pipelineBuild.get().getExecutionAttempt(),
-            artifactDeliveryService
-                .findSelectedArtifact(pipelineBuildId)
-                .map(Artifact::from)
-                .orElse(null),
-            deployments);
+        return builds.stream()
+            .map(
+                build -> {
+                    VolcanoDeployConfigEntity config = configs.get(build.getPluginId());
+                    return Deployment.from(build, config, jobNames.get(config.getJobConfigId()));
+                })
+            .toList();
     }
 }

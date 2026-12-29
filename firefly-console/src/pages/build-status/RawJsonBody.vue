@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 部署记录原样的 JSON（静态页 data-act="raw" 和 "raw-all" 打开的对话框正文）：内容按打开那一刻复制好再传进来，对话框开着时不跟着变
+// 部署记录原样的 JSON（静态页 data-act="raw" 和 "raw-all" 打开的对话框正文）：一条记录是从页面这一刻的数据里复制的，
+// 完整的响应是点按钮时读到的 GET /pipeline-builds/{id}/deployments；都在打开时传进来，对话框开着时不跟着变
 import JsonHtml from '../../components/JsonHtml.vue'
 
 defineProps<{ all: boolean; id: number; value: unknown }>()

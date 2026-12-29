@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 执行或任务的状态标签（静态页的 stChip）；lg 是大号
-import { ST_ZH } from '../mock/constants'
-import type { BuildStatus } from '../mock/types'
+import type { BuildStatus } from '../api/pipeline'
+import { ST_ZH } from '../lib/constants'
 
 defineProps<{ s: BuildStatus; lg?: boolean }>()
 </script>

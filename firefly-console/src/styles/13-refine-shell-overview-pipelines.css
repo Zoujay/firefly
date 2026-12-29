@@ -103,7 +103,7 @@
 .ovx-go .i{width:14px;height:14px;transition:transform .15s var(--ease)}
 .ovx-step:hover .ovx-go .i{transform:translateX(2px)}
 
-/* 新建流水线：模板、分区导航、结构预览、请求预览、规则清单 */
+/* 新建流水线：模板、分区导航、请求预览、规则清单（阶段与任务的可视化编辑器在 25-pipeline-editor.css） */
 .pnx-note{margin:-10px 0 22px}
 .pnx-tpls{margin-bottom:22px}
 .pnx-tpl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -132,49 +132,12 @@
 .pnx-nav-st.ok{color:var(--ok)}
 .pnx-nav-st.todo::before{content:"";width:6px;height:6px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--muted)}
 .pnx-nav-st.bad{padding:0 5px;color:#fff;background:var(--bad)}
-.pnx-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px;align-items:start}
+.pnx-layout{min-width:0}
 .pnx-form{min-width:0;container-type:inline-size;container-name:pnxform}
 .pnx-sec{scroll-margin-top:132px}
 .pnx-sec .fs-title{outline:none}
-/* 右栏是一列：结构预览保持原高，请求预览里的 JSON 框按剩下的高度收缩（最少 160px），右栏在常见高度下不用滚；
-   结构很大、实在放不下时右栏才滚动，底部渐隐提示还有内容 */
-.pnx-rail{position:sticky;top:132px;display:flex;flex-direction:column;gap:14px;min-width:0;max-height:calc(100vh - 148px);overflow:auto;scrollbar-width:thin;padding:2px 2px 12px;margin:-2px}
-.pnx-rail>.card{flex:none}
-.pnx-rail>.pnx-pv{flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
-.pnx-rail .pnx-pv-body:not([hidden]){flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
-.pnx-rail .pnx-pv-body>*{flex:none}
-.pnx-rail .pnx-json{flex:0 1 auto;min-height:160px}
-.fade-b{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
-.pnx-card{padding:14px 16px 16px;min-width:0}
-.pnx-card-h{display:flex;align-items:baseline;gap:6px 10px;flex-wrap:wrap;margin-bottom:10px}
-.pnx-card-h .card-title{font-size:16px}
-.pnx-card-m{margin-left:auto;font-size:12px;color:var(--text-2)}
-.pnx-card-n{font-size:12px;color:var(--text-2);line-height:1.55;margin-top:10px}
-/* 窄屏才显示的那份结构预览：在分区导航和表单之间 */
-.pnx-struct-top{display:none;margin:0 0 16px}
-.pnx-st-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-.pnx-st-list>li{min-width:0}
-.pnx-st-h{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:2px 0;border:0;background:none;color:var(--text);font:600 12.5px/1.4 var(--mono);text-align:left;cursor:pointer}
-.pnx-st-h:hover .pnx-st-name{text-decoration:underline;text-underline-offset:3px}
-.pnx-st-n{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--surface-3);color:var(--text-2);font:700 11px/1 var(--sans)}
-.pnx-st-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pnx-st-name i{font-style:normal;color:var(--muted);font-family:var(--sans);font-weight:500}
-.pnx-st-par{margin-left:auto;font:500 11px var(--sans);color:var(--text-2);white-space:nowrap}
-.pnx-ch{display:flex;align-items:flex-start;gap:8px;margin:6px 0 0 26px;min-width:0}
-.pnx-ch-l{width:14px;flex:none;padding-top:5px;font:700 11px/1 var(--sans);color:var(--accent)}
-.pnx-ch-jobs{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
-/* 任务节点不省略名字：放不下时类型标签换到名字下面，名字本身只在比整行还长时才折行 */
-.pnx-job{display:inline-flex;align-items:center;flex-wrap:wrap;gap:3px 6px;max-width:100%;min-width:0;min-height:24px;padding:2px 4px 2px 8px;border-radius:7px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font:12px/1.3 var(--mono);text-align:left;cursor:pointer;transition:border-color .15s}
-.pnx-job:hover{border-color:var(--border-strong)}
-.pnx-job.bad{border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
-.pnx-job-n{min-width:0;overflow-wrap:anywhere}
-.pnx-job-n i{font-style:normal;color:var(--muted);font-family:var(--sans)}
-.pnx-job-t{flex:none;padding:3px 5px;border-radius:5px;font:650 9.5px/1 var(--mono);letter-spacing:.03em;color:var(--text-2);background:var(--surface-3)}
-.pnx-job.d .pnx-job-t{color:var(--accent);background:var(--accent-tint)}
-/* 箭头和它后面的任务是一组：折行时总是“→ 任务”一起换到下一行 */
-.pnx-seq{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%}
-.pnx-arr{flex:none;color:var(--muted);font-size:12px;line-height:1}
-.pnx-pv{padding:12px 0 0;min-width:0}
+/* 请求预览在“确认”分区里，规则清单和提交栏之间：带边框的一块，默认收起 */
+.pnx-pv{margin-top:16px;padding:12px 0 0;min-width:0;border:1px solid var(--border);border-radius:12px}
 .pnx-pv-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 12px 10px 14px}
 .pnx-pv-tog{display:inline-flex;align-items:center;gap:6px;padding:2px 4px 2px 0;border:0;background:none;color:var(--text);font:inherit;cursor:pointer}
 .pnx-pv-tog .i{width:14px;height:14px;color:var(--muted);transition:transform .2s var(--ease)}
@@ -184,7 +147,7 @@
 .pnx-pv-body{padding:0 12px 14px}
 .pnx-pv-body[hidden]{display:none}
 .pnx-pv-meta{display:grid;grid-template-columns:minmax(0,1fr);padding:0 2px 8px;font:11.5px/1.6 var(--mono);color:var(--text-2);overflow-wrap:anywhere}
-/* JSON 框最高 440px；在右栏里还会按剩下的高度收缩。框里还有没显示的内容时，上下边缘有淡淡的阴影 */
+/* JSON 框最高 440px。框里还有没显示的内容时，上下边缘有淡淡的阴影 */
 .code.pnx-json{margin:0;font-size:11.5px;max-height:440px;overflow:auto;scrollbar-width:thin;background:linear-gradient(var(--surface-2) 30%,transparent) top/100% 26px no-repeat local,linear-gradient(transparent,var(--surface-2) 70%) bottom/100% 26px no-repeat local,radial-gradient(farthest-side at 50% 0,color-mix(in srgb,var(--text) 18%,transparent),transparent) top/100% 10px no-repeat scroll,radial-gradient(farthest-side at 50% 100%,color-mix(in srgb,var(--text) 18%,transparent),transparent) bottom/100% 10px no-repeat scroll,var(--surface-2)}
 .pnx-fold{cursor:help;border-bottom:1px dotted currentColor}
 .pnx-pv-foot{margin-top:10px;padding:0 2px;font-size:12px;line-height:1.6;color:var(--text-2)}
@@ -235,15 +198,6 @@
 .tgx-bar .btn{margin-left:auto}
 
 /* 页面内部按页面区域（main#main）的宽度适配 */
-@container page (max-width:1000px){
-  .pnx-layout{grid-template-columns:minmax(0,1fr) 320px}
-}
-@container page (max-width:860px){
-  .pnx-layout{grid-template-columns:minmax(0,1fr)}
-  .pnx-rail{position:static;max-height:none;overflow:visible;padding:0;margin:0}
-  .pnx-struct-top{display:block}
-  .pnx-rail .pnx-struct-side{display:none}
-}
 @container page (max-width:760px){
   .kpis,.steps{grid-template-columns:repeat(2,minmax(0,1fr))}
   .two-col{grid-template-columns:minmax(0,1fr)}

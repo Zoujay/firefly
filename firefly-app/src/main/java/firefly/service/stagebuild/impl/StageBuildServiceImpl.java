@@ -12,6 +12,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -23,6 +27,9 @@ public class StageBuildServiceImpl implements IStageBuildService {
 
     @Autowired
     private IStageBuildDao stageBuildDao;
+
+    @Autowired
+    private Clock clock;
 
     @Override
     public Long saveStageBuild(StageBuildDto stageBuildDto) {
@@ -92,22 +99,51 @@ public class StageBuildServiceImpl implements IStageBuildService {
         return result;
     }
 
+    /**
+     * 处理 Stage 消息时写下 Stage 的状态和时间。
+     *
+     * <ul>
+     *   <li>RUNNING：startedAt 是 Stage RUNNING 消息被处理的时间，只在还没有值时写入。
+     *   <li>SUCCESS、FAILURE：Stage 已经由 {@link #transitionStageBuildStatus} 结束，这里再写一次终态；
+     *       finishedAt 只在还没有值时写入，保留 Stage 真正结束的时间。
+     * </ul>
+     *
+     * @throws IllegalArgumentException status 是 PENDING：Stage 只在建单和重试时是 PENDING，不会有这样的消息
+     */
     @Override
     public Boolean updateStageBuildStatusByID(
         BuildStatus status, Long id, Integer executionAttempt) {
-        Integer res = stageBuildDao.updateStageBuildStatusByID(status, id, executionAttempt);
+        int res;
+        if (status == BuildStatus.RUNNING) {
+            res = stageBuildDao.markStageBuildRunning(id, executionAttempt, now());
+        } else if (isTerminal(status)) {
+            res = stageBuildDao.markStageBuildFinished(status, id, executionAttempt, now());
+        } else {
+            throw new IllegalArgumentException(
+                "Stage build status cannot be set to " + status + ": " + id);
+        }
         return res >= 1;
     }
 
+    /**
+     * Stage 结束：expectedStatus → targetStatus，同时写下结束时间，也就是 Stage 真正结束的那一刻。通常是
+     * 最后一个在运行的 Job 有了结果的时候；Stage RUNNING 消息发现没有 Job 要运行时，是处理这条消息的时候。
+     *
+     * @throws IllegalArgumentException targetStatus 不是 SUCCESS 或 FAILURE
+     */
     @Override
     public Boolean transitionStageBuildStatus(
         Long stageBuildID,
         BuildStatus expectedStatus,
         BuildStatus targetStatus,
         Integer executionAttempt) {
+        if (!isTerminal(targetStatus)) {
+            throw new IllegalArgumentException(
+                "Stage build transition target must be SUCCESS or FAILURE: " + targetStatus);
+        }
         Integer affectedRows =
             stageBuildDao.transitionStageBuildStatus(
-                stageBuildID, expectedStatus, targetStatus, executionAttempt);
+                stageBuildID, expectedStatus, targetStatus, executionAttempt, now());
         return affectedRows == 1;
     }
 
@@ -139,5 +175,15 @@ public class StageBuildServiceImpl implements IStageBuildService {
             .setExecutionAttempt(stageBuild.getExecutionAttempt())
             .setStageConfigID(stageBuild.getStageID());
         return stageBuildDto;
+    }
+
+    private static boolean isTerminal(BuildStatus status) {
+        return status == BuildStatus.SUCCESS || status == BuildStatus.FAILURE;
+    }
+
+    /** 写入时间列用的当前时间：UTC，截到微秒，与 DATETIME(6) 的精度一致。 */
+    private LocalDateTime now() {
+        return LocalDateTime.ofInstant(
+            clock.instant().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 }

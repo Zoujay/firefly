@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 上传完成的结果卡片（静态页的 doneHtml()，上传完成后 draw() 画在 #up-main 里）：服务端返回的字段，
-// 以及查看制品、用记住的流水线部署、再传一个
+// 以及查看制品、用能选到这个制品的流水线部署（打开页面时读到的流水线列表里的第一条；没读到列表时说流水线服务没有响应）、再传一个
 import BytesText from '../../components/BytesText.vue'
 import CopyLine from '../../components/CopyLine.vue'
 import FileName from '../../components/FileName.vue'
@@ -60,12 +60,13 @@ const up = useUploadCtl()
       </div>
     </dl>
     <div class="row" style="margin-top:20px">
-      <a class="btn primary" :href="`#/repositories/${v.seq}/artifacts/${encodeURIComponent(v.x.artifactName)}`">查看制品</a>
+      <a class="btn primary" :href="`#/repositories/${encodeURIComponent(v.repoId)}/artifacts/${encodeURIComponent(v.x.artifactName)}`">查看制品</a>
       <a
         v-if="v.pipe"
         class="btn"
         :href="`#/pipelines/trigger?pipeline=${v.pipe.id}&artifact=${encodeURIComponent(v.x.artifactName)}`"
       ><Icon name="play" />用 {{ v.pipe.name }} 部署</a>
+      <span v-else-if="v.pipesDown" class="dim">流水线服务没有响应</span>
       <button type="button" class="btn ghost" data-act="again" @click="up.again()">再传一个</button>
     </div>
   </div>

@@ -1,8 +1,7 @@
-// 触发流水线页面私有的状态和工具（静态页“触发流水线”一节的 TGX、tgxFrom、tgxWhyNot，以及 pageTrigger 里的 locksOf）
+// 触发流水线页面私有的状态和工具（静态页“触发流水线”一节的 TGX、tgxFrom，以及 pageTrigger 里的 locksOf）
 import { reactive } from 'vue'
-import { artifactsOf, deployJobsOf, repoById } from '../../mock/derived'
-import { lockHolder } from '../../mock/sim'
-import type { ArtifactPipeline, Build, DeployJob, DeployRecord, Pipeline } from '../../mock/types'
+import type { DeployLock, PipelineDetail } from '../../api/pipeline'
+import { deployConfigJobsOf } from '../../lib/builds'
 import { ROUTEX } from '../../shell/routex'
 
 // 请求预览是否展开、uuid 是否显示完整（跨导航保留，刷新页面后恢复默认）
@@ -19,22 +18,24 @@ export function tgxFrom(): string {
   return '链接里的 artifact 参数'
 }
 
-// 链接里的制品为什么不能选：和服务端触发时返回的错误码一致（静态页返回 HTML，这里是纯文字，由模板转义）
-export function tgxWhyNot(p: ArtifactPipeline, name: string): string {
-  const repo = repoById(p.originInfo.repositoryId)
-  if (!repo) return '流水线的制品库已经不存在（ARTIFACT_REPOSITORY_NOT_FOUND）'
-  const a = artifactsOf(repo).find((x) => x.artifactName === name)
-  if (!a) return `${repo.name} 里没有这个制品（ARTIFACT_NOT_FOUND）`
-  if (p.originInfo.uploadName && a.uploadName !== p.originInfo.uploadName) return `它的上传名是 ${a.uploadName}，这条流水线只能选 ${p.originInfo.uploadName}（ARTIFACT_SELECTION_NOT_ALLOWED）`
-  return '它已经不在最近 100 个制品之内（ARTIFACT_SELECTION_OUT_OF_RANGE）'
+// 部署锁的一项：这条流水线的部署任务 name 要部署到 instanceId 上的 appName，而执行 #bid 的部署任务 jobName
+// 还在那里部署同一个应用（phase 是那条部署记录现在的阶段）
+export interface TgxLock {
+  bid: number
+  jobName: string
+  phase: DeployLock['phase']
+  instanceId: string
+  appName: string
+  name: string
 }
-
-// 这条流水线的部署任务里，目标机器上同一个应用还有别的部署没结束的那些
-export function locksOf(x: Pipeline): Array<{ j: DeployJob; h: { b: Build; r: DeployRecord } }> {
-  const out: Array<{ j: DeployJob; h: { b: Build; r: DeployRecord } }> = []
-  for (const j of deployJobsOf(x)) {
-    const h = lockHolder(j.pluginRaw.instanceId, j.pluginRaw.appName, null)
-    if (h) out.push({ j, h })
+// 这条流水线的部署任务里，目标机器上同一个应用还有别的部署没结束的那些（GET /api/pipelines/{pipelineId}/deploy-locks 的结果）：
+// 按流水线里任务的顺序，每个任务一项；同一个任务被几次执行占着时，取执行编号最大（最新）的那一次
+export function locksOf(p: Pick<PipelineDetail, 'stageConfigs'>, locks: readonly DeployLock[]): TgxLock[] {
+  const out: TgxLock[] = []
+  for (const j of deployConfigJobsOf(p)) {
+    let h: DeployLock | null = null
+    for (const l of locks) if (l.jobId === j.id && (!h || l.pipelineBuildId > h.pipelineBuildId)) h = l
+    if (h) out.push({ bid: h.pipelineBuildId, jobName: h.holderJobName, phase: h.phase, instanceId: h.instanceId, appName: h.appName, name: h.jobName })
   }
   return out
 }

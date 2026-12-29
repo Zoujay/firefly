@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 删除空制品库的确认（静态页 confirmRepoDelete 的正文）：输入库名一致才能点“删除制品库”。
-// 文字在打开对话框时定下来，所以 props 是打开那一刻的快照
+// 文字在打开对话框时定下来，所以 props 是打开那一刻的快照；pipes 是引用这个库的流水线（流水线列表里制品库来源、
+// originInfo.repositoryId 是它的那些），流水线服务没有响应时是 null
 import ApiTag from '../../components/ApiTag.vue'
 import { useModal } from '../../services/modal'
 
-const props = defineProps<{ name: string; bucket: string; pipes: ReadonlyArray<{ id: number; name: string }> }>()
+const props = defineProps<{ name: string; bucket: string; pipes: ReadonlyArray<{ id: number; name: string }> | null }>()
 const modal = useModal()
 // 打开时确认按钮先禁用
 modal.setConfirmDisabled(true)
@@ -23,7 +24,8 @@ function onEnter(e: KeyboardEvent) {
   <p>这个库里没有制品，可以删除。删除只会去掉索引记录：</p>
   <ul>
     <li>bucket <code class="idn">{{ bucket }}</code> 里的对象不会被动到。</li>
-    <li>引用它的流水线之后触发会以 <code>ARTIFACT_REPOSITORY_NOT_FOUND</code>{{ pipes.length ? ` 失败，控制台记得的有 ${pipes.length} 条：` : ' 失败；控制台记得的流水线里没有引用它的。删除接口本身不检查这一点。' }}<template v-if="pipes.length"><template v-for="(p, i) in pipes" :key="p.id">{{ i ? '、' : '' }}<code class="idn">{{ p.name }}</code></template>。删除接口本身不检查这一点。</template></li>
+    <li v-if="!pipes">引用它的流水线之后触发会以 <code>ARTIFACT_REPOSITORY_NOT_FOUND</code> 失败；<span class="dim">流水线服务没有响应</span>。删除接口本身不检查这一点。</li>
+    <li v-else>引用它的流水线之后触发会以 <code>ARTIFACT_REPOSITORY_NOT_FOUND</code>{{ pipes.length ? ` 失败，有 ${pipes.length} 条流水线引用它：` : ' 失败；现在没有流水线引用它。删除接口本身不检查这一点。' }}<template v-if="pipes.length"><template v-for="(p, i) in pipes" :key="p.id">{{ i ? '、' : '' }}<code class="idn">{{ p.name }}</code></template>。删除接口本身不检查这一点。</template></li>
     <li>名字 <code class="idn">{{ name }}</code> 之后可以再次使用。</li>
   </ul>
   <div class="rx-del">

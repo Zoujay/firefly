@@ -1,0 +1,112 @@
+/* ===== 新建流水线：阶段与任务的可视化编辑器 ===== */
+/* 画布：从左到右是触发源、各个阶段和“添加阶段”，阶段之间画箭头；放不下时在卡片里横向滚动。
+   阶段、任务和连线的样子跟执行页的执行图（.sg-*）一致：阶段是浅底圆角框，任务是白底卡片，链里的任务用带箭头的细线连起来 */
+.pe-meta{font:500 12.5px var(--sans);color:var(--text-2)}
+.pe-scroll{overflow-x:auto;scrollbar-width:thin;margin:0 -6px;padding:6px 6px 12px}
+.pe{display:flex;align-items:flex-start;min-width:min-content}
+
+/* 触发源：流水线的起点，点一下跳到“触发源”分区。三行文字的高度约 64px，中线正好落在箭头上（箭头在 31px 处） */
+.pe-start{flex:none;display:flex;align-items:center;gap:9px;max-width:210px;margin-top:0;padding:7px 14px 7px 7px;border-radius:999px;border:1px solid var(--border);background:var(--surface);box-shadow:var(--shadow-sm);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.pe-start:hover{border-color:var(--border-strong);box-shadow:var(--shadow)}
+.pe-start-i{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent-tint);color:var(--accent)}
+.pe-start-i .i{width:16px;height:16px}
+.pe-start-t{display:grid;min-width:0;line-height:1.35}
+.pe-start-k{font-size:11px;color:var(--text-2)}
+.pe-start-v{font-size:13px;font-weight:600}
+.pe-start-d{font:11.5px/1.35 var(--mono);color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 阶段之间的箭头：和阶段标题齐平 */
+.pe-arrow{flex:none;position:relative;width:26px;height:1.5px;margin-top:31px;background:var(--border-strong)}
+.pe-arrow::after{content:"";position:absolute;right:-1px;top:-3.25px;border:4px solid transparent;border-left:5px solid var(--border-strong);border-right:0}
+.pe-arrow-next{background:none;border-top:1.5px dashed var(--border-strong);height:0}
+.pe-arrow-next::after{top:-4.75px}
+
+/* 阶段：标题（点一下选中阶段），每条任务链一行，底部是“并行任务链”。阶段的宽度由任务链决定：标题用 inline-size 包含，
+   名称再长也不会把阶段撑宽，只按阶段实际的宽度省略 */
+.pe-stage{flex:none;display:flex;flex-direction:column;gap:10px;min-width:200px;padding:8px 10px 12px;border-radius:13px;background:var(--surface-2);border:1px solid var(--border);transition:border-color .15s}
+.pe-stage.on{border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}
+.pe-sh{contain:inline-size;display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:center;gap:1px 8px;width:calc(100% + 8px);margin:0 -4px;padding:6px 8px;border-radius:9px;border:1px solid transparent;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s,box-shadow .15s}
+.pe-sh:hover{background:var(--hover)}
+.pe-sh.on{background:var(--surface);border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
+.pe-sh-n{font-size:12px;color:var(--text-2);white-space:nowrap}
+.pe-sh-par{font-size:11.5px;color:var(--text-2);white-space:nowrap}
+.pe-sh-bad{width:14px;height:14px;color:var(--bad);justify-self:end;grid-column:3}
+.pe-sh-name{grid-column:1/-1;font:600 13px/1.45 var(--mono);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pe-sh-name.none{font:500 13px/1.45 var(--sans);color:var(--muted)}
+.pe-sh.bad .pe-sh-name{color:var(--bad)}
+
+.pe-chains{display:grid;gap:8px}
+.pe-chain{display:flex;align-items:center;min-width:0}
+.pe-cl{flex:none;width:16px;font:700 11px/1 var(--sans);color:var(--accent)}
+.pe-link{flex:none;position:relative;width:18px;height:1.5px;background:var(--border-strong)}
+.pe-link::after{content:"";position:absolute;right:-1px;top:-3.25px;border:4px solid transparent;border-left:5px solid var(--border-strong);border-right:0}
+
+/* 任务：名字和插件；还没有插件时是虚线框，提示“添加插件” */
+.pe-job{position:relative;flex:none;width:166px;display:grid;gap:3px;padding:8px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow-sm);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.pe-job:hover{border-color:var(--border-strong);box-shadow:var(--shadow)}
+.pe-job.none{border-style:dashed;border-color:var(--border-strong);box-shadow:none}
+.pe-job.bad{border-color:color-mix(in srgb,var(--bad) 65%,transparent)}
+.pe-job.on{border-color:var(--accent);border-style:solid;box-shadow:0 0 0 3px var(--focus)}
+/* 选中的任务有错误时：和有错误的输入框获得焦点时一样，用红色的框 */
+.pe-job.bad.on{border-color:var(--bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 28%,transparent)}
+.pe-jn{min-width:0;padding-right:16px;font:600 12px/1.45 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pe-jn.none{font:500 12px/1.45 var(--sans);color:var(--muted)}
+.pe-jp{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;line-height:1.5;color:var(--text-2);white-space:nowrap;overflow:hidden}
+.pe-jp code{flex:none;padding:3px 5px;border-radius:5px;font:650 9.5px/1 var(--mono);letter-spacing:.03em;color:var(--text-2);background:var(--surface-3)}
+.pe-job.d .pe-jp code{color:var(--accent);background:var(--accent-tint)}
+.pe-jp.add{gap:4px;color:var(--accent);font-weight:600}
+.pe-jp.add .i{width:13px;height:13px;stroke-width:2.2}
+.pe-jbad{position:absolute;top:8px;right:8px;width:14px;height:14px;color:var(--bad)}
+
+/* 加号：链尾添加任务、并行任务链、添加阶段。平时是虚线，悬停时换成强调色 */
+.pe-add{flex:none;display:grid;place-items:center;width:26px;height:26px;margin-left:8px;border-radius:50%;border:1px dashed var(--border-strong);background:var(--surface);color:var(--text-2);cursor:pointer;transition:color .15s,border-color .15s,background-color .15s}
+.pe-add .i{width:14px;height:14px;stroke-width:2}
+.pe-add:hover,.pe-add-chain:hover,.pe-add-stage:hover .pe-add-stage-i{color:var(--accent);border-color:var(--accent);border-style:solid;background:var(--accent-tint)}
+.pe-add-chain{align-self:flex-start;display:inline-flex;align-items:center;gap:5px;height:26px;margin-left:16px;padding:0 10px;border-radius:8px;border:1px dashed var(--border-strong);background:transparent;color:var(--text-2);font:500 12px/1 var(--sans);white-space:nowrap;cursor:pointer;transition:color .15s,border-color .15s,background-color .15s}
+.pe-add-chain .i{width:13px;height:13px;stroke-width:2}
+.pe-add-stage{flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;width:72px;margin-top:12px;margin-left:-17px;padding:0 4px;border:0;border-radius:10px;background:none;color:var(--text-2);font:500 12px/1.3 var(--sans);cursor:pointer}
+.pe-add-stage:hover{color:var(--accent)}
+.pe-add-stage-i{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;border:1.5px dashed var(--border-strong);background:var(--surface);transition:color .15s,border-color .15s,background-color .15s}
+.pe-add-stage-i .i{width:17px;height:17px;stroke-width:2}
+/* 键盘焦点：触发源、阶段标题和任务用一圈描边表示焦点，和选中（强调色的框加光晕）区分开；
+   放在这些按钮各自的规则后面，没有插件的任务（虚线框）也有焦点描边。加号按钮用全局的焦点光晕 */
+.pe-start:focus-visible{box-shadow:var(--shadow-sm);outline:2px solid var(--accent);outline-offset:2px}
+.pe-sh:focus-visible,.pe-job:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pe-sh:focus-visible:not(.on){box-shadow:none}
+
+/* 检查器：画布下面，显示选中的阶段或任务的设置 */
+.pe-insp-wrap{margin-top:12px}
+.pe-insp{display:grid;gap:16px;padding:16px 18px;border-radius:13px;border:1px solid var(--border);background:var(--surface-2)}
+.pe-insp-h{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+.pe-insp-k{font:500 16px/1.35 var(--serif)}
+.pe-insp-m{font-size:12.5px;color:var(--text-2);text-wrap:pretty}
+.pe-insp-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:14px;border-top:1px solid var(--border)}
+.pe-empty{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;border-radius:13px;border:1px dashed var(--border-strong);color:var(--text-2);font-size:13px;line-height:1.6}
+.pe-empty>.i{flex:none;width:16px;height:16px;margin-top:3px;color:var(--muted)}
+.pe-empty b{font-weight:700;color:var(--text)}
+
+/* 插件：选好之后是插件标签和“更换插件”，下面是插件的配置；还没有时是插件选择 */
+.pe-plugin{display:grid;gap:14px;min-width:0}
+.pe-plugin-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pe-plugin-n{font-size:12.5px;color:var(--text-2)}
+.pe-pchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;background:var(--surface-3);color:var(--text);font-size:13px;font-weight:600}
+.pe-pchip .i{width:15px;height:15px}
+.pe-pchip code{font:650 10px/1 var(--mono);letter-spacing:.03em;color:var(--text-2)}
+.pe-pchip.d{background:var(--accent-tint);color:var(--accent)}
+.pe-pchip.d code{color:inherit}
+.pe-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.pe-pick{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;gap:4px 12px;padding:13px 14px;border-radius:11px;border:1px solid var(--border-strong);background:var(--surface);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.pe-pick:hover:not(:disabled){border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
+.pe-pick:focus-visible{border-color:var(--accent)}
+.pe-pick:disabled{cursor:not-allowed;background:var(--surface-2)}
+.pe-pick:disabled .pe-pick-t,.pe-pick:disabled .pe-pick-d,.pe-pick:disabled .pe-pick-i{opacity:.6}
+.pe-pick-i{grid-row:span 3;display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:var(--surface-3);color:var(--text-2)}
+.pe-pick-i .i{width:18px;height:18px}
+.pe-pick-t{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600}
+.pe-pick-t code{font:650 10px/1 var(--mono);letter-spacing:.03em;padding:3px 5px;border-radius:5px;background:var(--surface-3);color:var(--text-2)}
+.pe-pick-d{font-size:12.5px;line-height:1.55;color:var(--text-2);text-wrap:pretty}
+.pe-pick-n{font-size:12px;line-height:1.5;color:var(--muted-ink)}
+
+@container pnxform (max-width:620px){
+  .pe-picker{grid-template-columns:minmax(0,1fr)}
+}

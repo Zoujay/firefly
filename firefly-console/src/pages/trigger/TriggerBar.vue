@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 底部的确认栏（静态页的 barHtml）：将以什么触发、会部署到几台实例、目标机器上的部署锁；没选制品或正在触发时按钮禁用。
-// v 是页面重画时算好的值（选中、翻页、点确认时才换），部署锁的提示不会跟着模拟执行变
+// v 是页面重画时算好的值（选中、翻页、点确认、触发失败时才换），轮询读到了新的部署锁，这里的提示也不跟着变
 import ApiTag from '../../components/ApiTag.vue'
 import Icon from '../../components/Icon.vue'
 import type { BarView } from './view'

@@ -49,6 +49,8 @@ public record VolcanoDeploymentsResponse(
      * @param providerErrorCode 火山返回的原始错误码，没有时是空字符串
      * @param invocationName 还没有尝试发送命令时为 null
      * @param output 脱敏、截断之后的命令输出，没有时为 null；完整的输出在目标机上
+     * @param timeoutSeconds 这个部署 Job 配置的超时（volcano_deploy_config.timeout_seconds），控制台
+     *     用它判断一次正在进行的部署是不是已经超时
      */
     public record Deployment(
         Long jobBuildId,
@@ -69,7 +71,8 @@ public record VolcanoDeploymentsResponse(
         String releaseId,
         String output,
         Instant dispatchStartedAt,
-        Instant finishedAt) {
+        Instant finishedAt,
+        Integer timeoutSeconds) {
 
         public static Deployment from(
             VolcanoDeployBuildEntity build, VolcanoDeployConfigEntity config, String jobName) {
@@ -92,7 +95,8 @@ public record VolcanoDeploymentsResponse(
                 build.getReleaseId(),
                 build.getCommandOutput(),
                 toInstant(build.getDispatchStartedAt()),
-                toInstant(build.getFinishedAt()));
+                toInstant(build.getFinishedAt()),
+                config.getTimeoutSeconds());
         }
 
         private static Instant toInstant(LocalDateTime utc) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 插件类型标签：部署插件用强调色（静态页的 pluginTag）
-import type { PluginType } from '../mock/types'
+import type { PluginType } from '../api/pipeline'
 
 defineProps<{ t: PluginType }>()
 </script>

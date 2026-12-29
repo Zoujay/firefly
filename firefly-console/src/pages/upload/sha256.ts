@@ -1,6 +1,5 @@
 // 在浏览器里算 SHA-256（静态页“精修：执行、制品库、上传”一节的 SHA256_K、sha256Js、hasSubtle、sha256Hex）
 import { wait } from '../../services/wait'
-import { isMock, type UpFile } from './logic'
 
 // 页面里内置的 SHA-256：浏览器不是安全上下文、没有 crypto.subtle 时用它；逐块处理，不复制整个文件
 const SHA256_K = new Uint32Array([
@@ -38,10 +37,10 @@ function sha256Js(bytes: Uint8Array): string {
   for (let off = 0; off < tail.length; off += 64) block(tv, off)
   return Array.from(H, (x) => x.toString(16).padStart(8, '0')).join('')
 }
-// 在浏览器里算 SHA-256：真实文件整个读进内存，优先交给 crypto.subtle；示例文件没有内容，用名字和大小代替
+// 在浏览器里算 SHA-256：整个文件读进内存，优先交给 crypto.subtle
 export const hasSubtle = (): boolean => !!(window.crypto && crypto.subtle && crypto.subtle.digest)
-export async function sha256Hex(file: UpFile): Promise<string> {
-  const bytes = isMock(file) ? new TextEncoder().encode(`firefly-sample:${file.name}:${file.size}`) : new Uint8Array(await file.arrayBuffer())
+export async function sha256Hex(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
   if (hasSubtle()) return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (x) => x.toString(16).padStart(2, '0')).join('')
   // 先让出一下，让“正在计算”先显示出来，再同步计算
   await wait(30)

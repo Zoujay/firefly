@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // 部署记录经过的阶段（静态页的 phaseStepper）：PENDING → DISPATCHING → INVOKED → FINISHED
 import { computed } from 'vue'
-import { PHASES, phaseSkipped } from '../../mock/rec'
-import type { DeployRecord } from '../../mock/types'
+import type { DeployRecord } from '../../api/pipeline'
+import { PHASES, phaseSkipped } from '../../lib/rec'
 
 const props = defineProps<{ r: DeployRecord }>()
 const steps = computed(() => {

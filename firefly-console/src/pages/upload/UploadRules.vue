@@ -4,8 +4,8 @@
 import Icon from '../../components/Icon.vue'
 import NameUnit from '../../components/NameUnit.vue'
 import NoApiTag from '../../components/NoApiTag.vue'
-import { acceptLine, NAMING_COMMON, NAMING_RULES } from '../../mock/naming'
-import type { RepoType } from '../../mock/types'
+import type { RepoType } from '../../api/artifact'
+import { acceptLine, NAMING_COMMON, NAMING_RULES } from '../../lib/naming'
 import { useUploadCtl } from './controller'
 
 const props = defineProps<{ t: RepoType }>()

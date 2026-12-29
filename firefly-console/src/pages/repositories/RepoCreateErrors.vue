@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 新建制品库可能返回的错误（静态页 pageRepoNew 里的 errTable()）：放在表单里，打开“接口标注”时才显示
 import ApiTag from '../../components/ApiTag.vue'
-import { REPO_CREATE_ERRORS } from '../../mock/naming'
+import { REPO_CREATE_ERRORS } from '../../lib/naming'
 </script>
 
 <template>

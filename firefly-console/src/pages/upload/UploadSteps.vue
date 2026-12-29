@@ -1,20 +1,20 @@
 <script setup lang="ts">
 // 表单阶段的四个步骤（静态页 draw() 画在 #up-main 里的 ol.ux-steps）。整块随每次 draw() 重新创建（父组件按重画的代数换 key）；
-// d 是 draw() 时的样子，l 是 refreshLive() 每次更新的部分，liveGen（refreshLive() 的代数）变了就重建版本建议、三种结果和 SHA-256 状态这几块
+// d 是 draw() 时的样子，l 是 refreshLive() 每次更新的部分；gen 里版本建议、三种结果和 SHA-256 状态各自的代数变了，就重建那一块
 import { ref } from 'vue'
 import ApiTag from '../../components/ApiTag.vue'
 import BytesText from '../../components/BytesText.vue'
 import Icon from '../../components/Icon.vue'
 import TypeBadge from '../../components/TypeBadge.vue'
 import { fmtSize } from '../../lib/format'
-import { TYPE_ACCEPT } from '../../mock/constants'
-import { useUploadCtl, type LiveView, type StepsDraw } from './controller'
+import { TYPE_ACCEPT } from '../../lib/constants'
+import { useUploadCtl, type Gens, type LiveView, type StepsDraw } from './controller'
 import UploadOutcomes from './UploadOutcomes.vue'
 import UploadShaStatus from './UploadShaStatus.vue'
 import UploadVersionChips from './UploadVersionChips.vue'
 import UpStep from './UpStep.vue'
 
-defineProps<{ d: StepsDraw; l: LiveView; liveGen: number }>()
+defineProps<{ d: StepsDraw; l: LiveView; gen: Gens }>()
 const up = useUploadCtl()
 const prog = up.prog
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -54,8 +54,8 @@ function onFileInput(e: Event): void {
     <UpStep :n="1" :s="l.S[0]" title="放到哪个制品库" :inert="d.uploading">
       <template #sub>每个库只接受一种类型的文件。</template>
       <div class="choices c2" role="radiogroup" aria-label="制品库">
-        <label v-for="r in d.repos" :key="r.seq" class="choice">
-          <input type="radio" name="up-repo" :value="r.seq" :checked="r.checked" @change="up.onRepo(val($event))">
+        <label v-for="r in d.repos" :key="r.id" class="choice">
+          <input type="radio" name="up-repo" :value="r.id" :checked="r.checked" @change="up.onRepo(val($event))">
           <span class="radio-dot" aria-hidden="true"></span>
           <span style="min-width:0">
             <span class="ch-t">
@@ -90,9 +90,8 @@ function onFileInput(e: Event): void {
             <Icon name="upload" />
           </span>
           <span class="d-t">把文件拖到这里，或者点一下选择</span>
-          <span class="d-s">{{ d.dropRepo }} · 最大 1 GiB · 文件只在本页读取，不会真的上传</span>
+          <span class="d-s">{{ d.dropRepo }} · 最大 1 GiB</span>
         </div>
-        <p class="help" style="margin-top:10px">手边没有合适的文件？<button type="button" class="linkish" data-act="sample" @click="up.sample()">用一个示例文件试试</button></p>
       </template>
       <template v-else>
         <div class="file-card">
@@ -102,7 +101,6 @@ function onFileInput(e: Event): void {
           <div style="min-width:0;flex:1">
             <div class="li-title">
               <span class="fname-1">{{ d.file.name }}</span>
-              <span v-if="d.file.mock" class="pill">示例</span>
             </div>
             <div class="li-line">{{ fmtSize(d.file.size) }} · <BytesText :n="d.file.size" /> <template v-if="d.golang"><span v-if="d.elf === null" class="t2">正在检查 ELF 头…</span><span v-else-if="d.elf" class="ok-t"><Icon name="check" />ELF 头正确</span><span v-else class="bad-t"><Icon name="x" />不是 ELF 文件</span></template></div>
           </div>
@@ -161,10 +159,10 @@ function onFileInput(e: Event): void {
           <span class="err" data-err="version">{{ l.errVersion }}</span>
         </div>
         <div id="up-vchips">
-          <UploadVersionChips :key="liveGen" :v="l.vchips" />
+          <UploadVersionChips :key="gen.vchips" :v="l.vchips" />
         </div>
       </div>
-      <UploadOutcomes :key="liveGen" :v="l.oc" />
+      <UploadOutcomes :key="gen.oc" :v="l.oc" />
     </UpStep>
     <UpStep :n="4" :s="l.S[3]" title="上传">
       <template #sub>浏览器用 PUT 把文件原样发过去；服务端完整写入之后才登记制品。</template>
@@ -180,7 +178,7 @@ function onFileInput(e: Event): void {
           <span>在本地计算 SHA-256，并随请求发送 <code>X-Firefly-Sha256</code> <ApiTag m="PUT" path="…/uploads/{version}/{fileName}" :svc="9998" note="可选请求头，64 位小写十六进制" /></span>
         </label>
         <div id="up-shav" class="ux-shav">
-          <UploadShaStatus :key="liveGen" :v="l.sha" />
+          <UploadShaStatus :key="gen.sha" :v="l.sha" />
         </div>
       </div>
       <div v-if="d.uploading" class="ux-go">
@@ -194,7 +192,7 @@ function onFileInput(e: Event): void {
           </div>
           <p id="up-speed" class="help" style="margin-top:6px">{{ prog.speed }}</p>
         </div>
-        <button type="button" class="btn lg" data-act="cancel" @click="up.cancel()"><Icon name="x" />取消上传</button>
+        <button type="button" class="btn lg" data-act="cancel" :disabled="prog.sent" @click="up.cancel()"><Icon name="x" />取消上传</button>
       </div>
       <div v-else class="ux-go">
         <p id="up-help" class="help">{{ l.help }}</p>

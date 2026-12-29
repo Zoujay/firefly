@@ -15,6 +15,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,6 +44,9 @@ public class JobBuildServiceImpl implements IJobBuildService {
     @Autowired
     private IStageConfigService stageConfig;
 
+    @Autowired
+    private Clock clock;
+
     @Override
     public Long saveJobBuild(JobBuildDto jobBuildDto) {
         JobBuild jobBuild = this.assembleJobBuild(jobBuildDto, BuildStatus.PENDING);
@@ -56,14 +63,30 @@ public class JobBuildServiceImpl implements IJobBuildService {
         return jobBuild.map(this::assembleJobBuildDto).orElse(null);
     }
 
+    /**
+     * 写下 Job 的状态和时间。
+     *
+     * <ul>
+     *   <li>RUNNING：PENDING → RUNNING，startedAt 是 Job RUNNING 消息被处理的时间。处理被中断的 Job
+     *       已经是 RUNNING，重新运行时返回 false，开始时间保留第一次的。
+     *   <li>SUCCESS、FAILURE：RUNNING → 终态，finishedAt 是 Job 终态消息被处理的时间，比 Plugin 真正
+     *       结束晚两次 Kafka 投递（Plugin 消息和 Job 消息）。
+     * </ul>
+     *
+     * @throws IllegalArgumentException status 是 PENDING：Job 只在建单和重试时是 PENDING，不会有这样的消息
+     */
     @Override
     public Boolean updateJobBuildStatus(
         Long jobBuildID, BuildStatus status, Integer executionAttempt) {
-        BuildStatus expectedStatus =
-            status == BuildStatus.RUNNING ? BuildStatus.PENDING : BuildStatus.RUNNING;
-        int result =
-            jobBuildDao.transitionJobBuildStatus(
-                jobBuildID, expectedStatus, status, executionAttempt);
+        int result;
+        if (status == BuildStatus.RUNNING) {
+            result = jobBuildDao.startJobBuild(jobBuildID, executionAttempt, now());
+        } else if (status == BuildStatus.SUCCESS || status == BuildStatus.FAILURE) {
+            result = jobBuildDao.finishJobBuild(jobBuildID, status, executionAttempt, now());
+        } else {
+            throw new IllegalArgumentException(
+                "Job build status cannot be set to " + status + ": " + jobBuildID);
+        }
         return result == 1;
     }
 
@@ -239,5 +262,11 @@ public class JobBuildServiceImpl implements IJobBuildService {
             .setExecutionAttempt(jobBuild.getExecutionAttempt())
             .setStatus(jobBuild.getJobStatus());
         return dto;
+    }
+
+    /** 写入时间列用的当前时间：UTC，截到微秒，与 DATETIME(6) 的精度一致。 */
+    private LocalDateTime now() {
+        return LocalDateTime.ofInstant(
+            clock.instant().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 }

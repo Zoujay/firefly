@@ -34,6 +34,10 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 
@@ -70,12 +74,39 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
     @Autowired
     private TriggerCenter triggerCenter;
 
+    @Autowired
+    private Clock clock;
+
+    /**
+     * 处理 Pipeline 消息时写下构建的状态和时间。
+     *
+     * <ul>
+     *   <li>RUNNING：第 0 次尝试的 startedAt 是第一条 Pipeline RUNNING 消息被处理的时间，在 Outbox
+     *       发布和一次 Kafka 投递之后；重试的构建在认领时就写好了 startedAt，不会再收到这条消息。
+     *   <li>SUCCESS、FAILURE：finishedAt 是 Pipeline 终态消息被处理的时间，比最后一个 Stage 结束晚两次
+     *       Kafka 投递（Stage 消息和 Pipeline 消息）。
+     * </ul>
+     *
+     * <p>两个时间都只在还没有值时写入，同一条消息再处理一次时保留第一次的。
+     *
+     * @throws IllegalArgumentException status 是 PENDING：构建只在建单时是 PENDING，不会有这样的消息
+     */
     @Override
     public Boolean updatePipelineBuildStatus(
         Long pipelineBuildID, BuildStatus status, Integer executionAttempt) {
-        int result =
-            pipelineBuildDao.updatePipelineBuildStatus(
-                pipelineBuildID, status, executionAttempt);
+        int result;
+        if (status == BuildStatus.RUNNING) {
+            result =
+                pipelineBuildDao.markPipelineBuildRunning(
+                    pipelineBuildID, executionAttempt, now());
+        } else if (status == BuildStatus.SUCCESS || status == BuildStatus.FAILURE) {
+            result =
+                pipelineBuildDao.markPipelineBuildFinished(
+                    pipelineBuildID, status, executionAttempt, now());
+        } else {
+            throw new IllegalArgumentException(
+                "Pipeline build status cannot be set to " + status + ": " + pipelineBuildID);
+        }
         return result == 1;
     }
 
@@ -125,11 +156,15 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
         return pipelineBuildID;
     }
 
+    /**
+     * 重试一次失败的构建。新的一轮从认领的这一刻开始计时；没有成功的 Stage 和 Job 回到 PENDING，清掉
+     * 上一轮的开始、结束时间，已经成功的保留它们的尝试和时间。
+     */
     @Override
     public PipelineRetryResponse retryPipeline(Long pipelineBuildID) {
         int claimed =
             pipelineBuildDao.claimRetry(
-                pipelineBuildID, BuildStatus.FAILURE, BuildStatus.RUNNING);
+                pipelineBuildID, BuildStatus.FAILURE, BuildStatus.RUNNING, now());
         if (claimed != 1) {
             throw new PipelineRetryNotAllowedException(
                 "Pipeline build does not exist or is not in FAILURE: " + pipelineBuildID);
@@ -155,14 +190,22 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
             if (firstStageToRetry == null) {
                 firstStageToRetry = stageBuild;
             }
-            stageBuild.setStageStatus(BuildStatus.PENDING).setExecutionAttempt(executionAttempt);
+            stageBuild
+                .setStageStatus(BuildStatus.PENDING)
+                .setExecutionAttempt(executionAttempt)
+                .setStartedAt(null)
+                .setFinishedAt(null);
 
             List<JobBuild> jobBuilds = jobBuildDao.getJobBuildsByStageBuildID(stageBuild.getId());
             for (JobBuild jobBuild : jobBuilds) {
                 if (jobBuild.getJobStatus() == BuildStatus.SUCCESS) {
                     continue;
                 }
-                jobBuild.setJobStatus(BuildStatus.PENDING).setExecutionAttempt(executionAttempt);
+                jobBuild
+                    .setJobStatus(BuildStatus.PENDING)
+                    .setExecutionAttempt(executionAttempt)
+                    .setStartedAt(null)
+                    .setFinishedAt(null);
                 requirePluginBuildService(jobBuild)
                     .prepareRetry(jobBuild.getId(), executionAttempt);
             }
@@ -235,12 +278,14 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
             .buildMessage(pipelineBuildDto, pipelineBuildID);
     }
 
+    /** 新建的构建：createdAt 是触发时间，还没有开始，也没有结束。 */
     private PipelineBuild assemblePipelineBuild(PipelineBuildDto pipelineBuildDto) {
         PipelineBuild pipelineBuild = new PipelineBuild();
         pipelineBuild
             .setPipelineStatus(pipelineBuildDto.getBuildStatus())
             .setPipelineID(pipelineBuildDto.getPipelineID())
-            .setExecutionAttempt(pipelineBuildDto.getExecutionAttempt());
+            .setExecutionAttempt(pipelineBuildDto.getExecutionAttempt())
+            .setCreatedAt(now());
 
         return pipelineBuild;
     }
@@ -274,5 +319,11 @@ public class PipelineBuildServiceImpl implements IPipelineBuildService {
             throw new IllegalStateException("Unsupported plugin type: " + pluginType);
         }
         return pluginBuildService;
+    }
+
+    /** 写入时间列用的当前时间：UTC，截到微秒，与 DATETIME(6) 的精度一致。 */
+    private LocalDateTime now() {
+        return LocalDateTime.ofInstant(
+            clock.instant().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 }

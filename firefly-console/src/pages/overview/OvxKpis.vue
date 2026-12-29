@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// 运行情况的四个数字（#ovx-kpis）：流水线、今日执行、成功率、制品库 / 制品；随模拟执行更新（见 part.ts）
+// 运行情况的四个数字（#ovx-kpis）：流水线、今日执行、成功率、制品库 / 制品；每次刷新时按读到的数据重新整理（见 part.ts）。
+// 制品库服务没有响应时最后一张显示“—”
 import ApiTag from '../../components/ApiTag.vue'
 import Icon from '../../components/Icon.vue'
-import NoApiTag from '../../components/NoApiTag.vue'
 import { ovxKpis } from './ovx'
 import { useOvxPart } from './part'
 
@@ -16,7 +16,7 @@ const { cur: k, sig } = useOvxPart(ovxKpis)
         <div class="kpi-label">
           <Icon name="pipeline" />
           <span>流水线</span>
-          <NoApiTag tip="没有流水线列表接口，无法统计数量" />
+          <ApiTag m="GET" path="/api/pipelines" note="读出全部流水线，按触发来源计数" />
         </div>
         <div class="kpi-value">{{ k.pipelines }}<small>条</small></div>
         <div class="kpi-foot">制品库 {{ k.artifactOrigin }} · GitHub {{ k.githubOrigin }} · 旧版 {{ k.volcanoOrigin }}</div>
@@ -25,7 +25,7 @@ const { cur: k, sig } = useOvxPart(ovxKpis)
         <div class="kpi-label">
           <Icon name="history" />
           <span>今日执行</span>
-          <NoApiTag tip="没有执行列表，执行也没有时间字段" />
+          <ApiTag m="GET" path="/pipeline-builds/stats" note="今天（UTC+8）触发的执行，按现在的状态计数" />
         </div>
         <div class="kpi-value">{{ k.today }}<small>次</small></div>
         <div class="kpi-foot">运行中 {{ k.todayRunning }} · 失败 {{ k.todayFailed }}</div>
@@ -34,7 +34,7 @@ const { cur: k, sig } = useOvxPart(ovxKpis)
         <div class="kpi-label">
           <Icon name="check" />
           <span>成功率</span>
-          <NoApiTag tip="没有执行列表，无法统计成功率" />
+          <ApiTag m="GET" path="/pipeline-builds/stats" note="近 7 天已经结束的执行：成功 / (成功 + 失败)" />
         </div>
         <div class="kpi-value">{{ k.rate }}<small class="pct">%</small></div>
         <div class="kpi-foot">近 {{ k.span }} 天已结束的 {{ k.finished }} 次执行</div>
@@ -43,10 +43,10 @@ const { cur: k, sig } = useOvxPart(ovxKpis)
         <div class="kpi-label">
           <Icon name="box" />
           <span>制品库 / 制品</span>
-          <ApiTag m="GET" path="…/artifacts?size=1" :svc="9998" note="逐个库读 total" />
+          <ApiTag m="GET" path="…/artifacts?size=100" :svc="9998" note="逐个库读第一页：total 是制品数，今天的上传在第一页里数" />
         </div>
         <div class="kpi-value">{{ k.repos }}<small>个库</small>{{ k.artifacts }}<small>个制品</small></div>
-        <div class="kpi-foot">今天上传了 {{ k.uploadsToday }} 个</div>
+        <div class="kpi-foot">{{ k.artFoot }}</div>
       </div>
     </template>
   </div>

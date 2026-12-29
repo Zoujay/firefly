@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // 新建制品库右边的说明栏（静态页 pageRepoNew 里的 side()）：对象会放在哪里、这种类型的命名例子和请求预览，跟着表单内容变化
 import { computed } from 'vue'
+import type { RepoType } from '../../api/artifact'
 import ApiTag from '../../components/ApiTag.vue'
 import Icon from '../../components/Icon.vue'
 import JsonHtml from '../../components/JsonHtml.vue'
 import NamingExampleIo from '../../components/NamingExampleIo.vue'
 import ObjectPath from '../../components/ObjectPath.vue'
-import { acceptLine, NAMING_RULES } from '../../mock/naming'
-import type { RepoType } from '../../mock/types'
+import { acceptLine, NAMING_RULES } from '../../lib/naming'
 
 const props = defineProps<{ form: { name: string; type: RepoType; bucket: string; description: string } }>()
 const R = computed(() => NAMING_RULES[props.form.type])

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 近 7 天的执行（#ovx-chart）：每天的执行数随模拟执行更新（见 part.ts），内容变了就整块重新生成里面的卡片。
+// 近 7 天的执行（#ovx-chart）：每天的执行数在每次刷新时按读到的计数重新整理（见 part.ts），内容变了就整块重新生成里面的卡片。
 // 图表 / 表格切换记在 OVX.table 里，离开页面再回来还在
 import { nextTick, ref } from 'vue'
 import { useKeepFocus } from './keepFocus'

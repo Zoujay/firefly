@@ -1,17 +1,7 @@
 // 上传制品页面用到的命名推导和结果预判（静态页“页面：上传制品”一节开头的 checkVersion、resolveName、outcomeFor、cleanName，
-// 以及 pageUpload 里的 guessVersion）。都是纯函数，不碰页面状态
+// 以及 pageUpload 里的 guessVersion）。都是纯函数，不碰页面状态；outcomeFor 在这里是 outcomeOf，按页面向制品库服务读到的同名制品判断
+import type { Artifact, RepoType } from '../../api/artifact'
 import { segOk } from '../../lib/validate'
-import { artifactsOf } from '../../mock/derived'
-import type { Artifact, Repo, RepoType } from '../../mock/types'
-
-// 示例文件没有内容，只有名字和大小；真实文件是浏览器的 File
-interface MockFile {
-  name: string
-  size: number
-  mock: true
-}
-export type UpFile = File | MockFile
-export const isMock = (f: UpFile): f is MockFile => 'mock' in f && f.mock === true
 
 export function checkVersion(v: string): string {
   if (!v) return '请填写版本。'
@@ -46,8 +36,9 @@ export type Outcome =
   | { kind: 'conflict'; code: 409; err: 'ARTIFACT_NAME_CONFLICT'; ex: Artifact }
   | { kind: 'over'; code: 200; ex: Artifact }
   | { kind: 'exists'; code: 409; err: 'ARTIFACT_ALREADY_EXISTS'; ex: Artifact }
-export function outcomeFor(r: Repo, res: Resolved): Outcome {
-  const ex = artifactsOf(r).find((a) => a.artifactName === res.artifactName)
+// ex 是库里同名的那个制品（GET …/artifacts/{artifactName} 读到的；404 ARTIFACT_NOT_FOUND 时为 null）。
+// 判断和服务端 ArtifactUploadService.requireOverwritable 一样：上传名或版本不同是冲突，SNAPSHOT 可以覆盖，正式版本不能再传
+export function outcomeOf(ex: Artifact | null, res: Resolved): Outcome {
   if (!ex) return { kind: 'new', code: 201 }
   if (ex.uploadName !== res.uploadName || ex.version !== res.version) return { kind: 'conflict', code: 409, err: 'ARTIFACT_NAME_CONFLICT', ex }
   if (ex.snapshot) return { kind: 'over', code: 200, ex }
