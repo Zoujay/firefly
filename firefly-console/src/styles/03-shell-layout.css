@@ -1,0 +1,12 @@
+/* ===== 外壳布局 ===== */
+.sidebar{position:fixed;inset:0 auto 0 0;width:var(--side-w);background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;z-index:40;transition:transform .2s var(--ease),background-color .2s var(--ease)}
+.main-wrap{margin-left:var(--side-w);min-height:100vh;display:flex;flex-direction:column;min-width:0}
+.topbar{position:sticky;top:0;z-index:30;height:56px;padding:0 48px;background:color-mix(in srgb,var(--bg) 88%,transparent);-webkit-backdrop-filter:saturate(1.1) blur(10px);backdrop-filter:saturate(1.1) blur(10px);border-bottom:1px solid transparent;transition:border-color .2s}
+/* 顶栏的内容和页面用同一个 1080px 的容器、同样的左右内边距：面包屑和标题、右侧按钮和内容右边缘对齐 */
+.topbar-in{max-width:1080px;height:100%;margin:0 auto;display:flex;align-items:center;gap:12px;min-width:0}
+.topbar.scrolled{border-bottom-color:var(--border)}
+main{flex:1;padding:40px 48px 112px;outline:none;min-width:0;container-type:inline-size;container-name:page}
+.content,.content.wide{max-width:1080px;margin:0 auto}
+.scrim{display:none}
+.topbar .menu-btn{display:none}
+

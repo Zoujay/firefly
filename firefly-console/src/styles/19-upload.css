@@ -1,0 +1,27 @@
+/* ===== 上传 ===== */
+.drop{display:grid;place-items:center;text-align:center;gap:6px;padding:34px 20px;border:1.5px dashed var(--border-strong);border-radius:14px;background:var(--surface);cursor:pointer;transition:border-color .15s,background-color .15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-tint)}
+.drop:focus-visible{box-shadow:0 0 0 3px var(--focus)}
+.drop .d-ico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--accent-tint);color:var(--accent);margin-bottom:6px}
+.drop .d-ico svg{width:22px;height:22px}
+.drop .d-t{font-weight:600;font-size:14.5px}
+.drop .d-s{font-size:12.5px;color:var(--text-2)}
+.file-card{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.file-card .f-ico{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--surface-3);color:var(--text-2);flex:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text-2);font:12.5px var(--sans);cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s,background-color .15s;display:inline-flex;align-items:center;gap:5px}
+.chip:hover{color:var(--text);border-color:color-mix(in srgb,var(--text) 25%,var(--border-strong))}
+.chip[aria-pressed="true"]{background:var(--text);border-color:var(--text);color:var(--bg)}
+.chip.mono{font-family:var(--mono);font-size:12px}
+.outcome{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:11px;font-size:13px;line-height:1.6}
+.outcome.new{background:var(--ok-bg)}
+.outcome.over{background:var(--run-bg)}
+.outcome.bad{background:var(--bad-bg)}
+.outcome .i{margin-top:3px}
+.outcome.new .i{color:var(--ok)}.outcome.over .i{color:var(--run)}.outcome.bad .i{color:var(--bad)}
+.big-name{font:600 15px/1.45 var(--mono);overflow-wrap:anywhere;color:var(--text)}
+.path{font:12.5px/1.6 var(--mono);overflow-wrap:anywhere;color:var(--text)}
+.path .seg-b{color:var(--text-2)}
+.path .seg-r{color:var(--accent)}
+.path .seg-a{color:var(--text);font-weight:600}
+

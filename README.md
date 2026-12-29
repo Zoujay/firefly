@@ -43,6 +43,7 @@ firefly/
 │       │   ├── v1.sql              # 新环境完整数据库结构
 │       │   └── v2_*.sql … v5_*.sql # 已有环境的升级脚本
 │       └── test/                   # 单元测试和集成测试
+├── firefly-console/                # Web 控制台（Vite + Vue 3 + TypeScript），不在 Maven Reactor 里
 └── firefly-github/
     ├── pom.xml                     # GitHub 协议模块
     └── src/                        # OAuth、REST Client、Webhook 验签与事件解析
@@ -601,6 +602,7 @@ firefly/
 │       │   ├── v1.sql              # Complete schema for a new environment
 │       │   └── v2_*.sql … v5_*.sql # Upgrade scripts for existing environments
 │       └── test/                   # Unit and integration tests
+├── firefly-console/                # Web console (Vite + Vue 3 + TypeScript), outside the Maven Reactor
 └── firefly-github/
     ├── pom.xml                     # GitHub protocol module
     └── src/                        # OAuth, REST client, webhook signature check, and event parsing

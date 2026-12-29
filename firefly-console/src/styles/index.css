@@ -1,0 +1,25 @@
+/* 控制台的全部样式：从静态页原样搬来，按原来的分节拆成文件，这里按原来的顺序导入 */
+@import './01-tokens.css'; /* 设计变量 */
+@import './02-base.css'; /* 基础 */
+@import './03-shell-layout.css'; /* 外壳布局 */
+@import './04-sidebar.css'; /* 侧边栏 */
+@import './05-tree.css'; /* 导航树 */
+@import './06-topbar.css'; /* 顶栏 */
+@import './07-buttons.css'; /* 按钮 */
+@import './08-forms.css'; /* 表单 */
+@import './09-page.css'; /* 页面结构 */
+@import './10-lists.css'; /* 列表 */
+@import './11-badges.css'; /* 徽标 */
+@import './12-overview.css'; /* 概览 */
+@import './13-refine-shell-overview-pipelines.css'; /* 精修：外壳、概览、流水线 */
+@import './14-callouts.css'; /* 提示框 */
+@import './15-code-logs.css'; /* 代码与日志 */
+@import './16-stage-graph.css'; /* 执行图 */
+@import './17-deployments.css'; /* 部署记录 */
+@import './18-editor.css'; /* 编辑器 */
+@import './19-upload.css'; /* 上传 */
+@import './20-refine-builds-repos-upload.css'; /* 精修：执行、制品库、上传 */
+@import './21-pager-empty-skeleton.css'; /* 分页、空状态、骨架 */
+@import './22-popups.css'; /* 弹出层 */
+@import './23-rows-cards.css'; /* 各页面的行与卡片 */
+@import './24-responsive.css'; /* 响应式 */

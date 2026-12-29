@@ -1,0 +1,34 @@
+/* ===== 侧边栏 ===== */
+.side-top{padding:16px 14px 6px}
+.brand{display:flex;align-items:center;gap:9px;padding:2px 6px 16px;color:var(--text);text-decoration:none!important}
+.brand-mark{width:30px;height:30px;flex:none}
+.brand-name{font-family:var(--serif);font-size:21px;line-height:1;letter-spacing:.1px}
+.brand-tag{font-size:11.5px;color:var(--text-2);padding:2px 7px;border-radius:999px;background:var(--active);margin-left:2px}
+.lg-halo{fill:var(--accent);opacity:.14}
+.lg-halo2{fill:var(--accent);opacity:.22}
+.lg-glow{fill:var(--accent)}
+.lg-body{fill:var(--text)}
+.lg-wing{fill:var(--surface);stroke:var(--text);stroke-width:1.05;opacity:.92}
+.lg-ant{stroke:var(--text);stroke-width:1.15;stroke-linecap:round;fill:none}
+.new-wrap{position:relative}
+.btn-new{width:100%;justify-content:flex-start;height:38px;border-radius:10px;font-size:14px;padding:0 12px;box-shadow:var(--shadow-sm)}
+.btn-new .plus{width:22px;height:22px;border-radius:50%;background:var(--btn);color:#fff;display:grid;place-items:center;margin-left:-3px}
+.btn-new .plus svg{width:14px;height:14px}
+.btn-new .chev{margin-left:auto;color:var(--muted)}
+.side-nav{flex:1;overflow-y:auto;padding:8px 10px 14px;scrollbar-width:thin}
+/* 导航树放不下时底部渐隐，提示还能往下滚；滚到底时去掉 */
+.side-nav.t-more{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent)}
+/* 底部只占两行：一行服务状态，一行主题和接口标注，给导航树多留高度 */
+.side-foot{border-top:1px solid var(--border);padding:10px 14px 12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.sf-svc{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);min-width:0;white-space:nowrap}
+.sf-svc .svc{display:inline-flex;align-items:center;gap:5px;font:11.5px var(--mono);color:var(--text-2);margin-left:3px}
+.sf-sim{margin-left:auto;font-size:11px;color:var(--muted-ink);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}
+.dot.ok{background:#4E9A62;box-shadow:0 0 0 3px rgba(78,154,98,.16)}
+.dot.warn{background:#C98A2E}
+.side-controls{display:flex;align-items:center;gap:8px}
+.seg-side{background:var(--active)}
+.side-controls .seg-side button{padding:0 8px;gap:4px}
+.switch-row{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text);cursor:pointer;margin-left:auto;white-space:nowrap}
+.side-note{font-size:11.5px;color:var(--text-2)}
+

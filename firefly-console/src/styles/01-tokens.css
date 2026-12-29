@@ -1,0 +1,43 @@
+/* ===== 设计变量 ===== */
+:root{
+  --bg:#FAF9F5;--sidebar:#F0EEE6;--surface:#FFFFFF;--surface-2:#F6F5F0;--surface-3:#EEECE4;
+  --border:#E8E6DC;--border-strong:#DAD7CB;
+  --text:#141413;--text-2:#5E5D59;--muted:#8A8880;--muted-ink:#6E6C65;
+  --accent:#C96442;--accent-hover:#B5573A;--accent-tint:#F6E9E3;--btn:#C96442;--btn-hover:#B5573A;
+  --focus:rgba(201,100,66,.35);
+  --hover:rgba(20,20,19,.045);--active:rgba(20,20,19,.075);
+  --ok:#3F7A4D;--ok-bg:#E5F0E6;--bad:#B3423A;--bad-bg:#F7E4E1;--run:#A8691D;--run-bg:#F7EBD8;--wait:#6B6A65;--wait-bg:#EEEDE7;
+  --java:#8A5528;--java-bg:#F4E9DD;--go:#24646E;--go-bg:#DFEEEF;--py:#3A5888;--py-bg:#E3E9F4;
+  --api:#2C6383;--api-bg:#E6EFF5;--api-line:#C7DAE7;
+  --noapi:#8A4468;--noapi-bg:#F7EAF0;--noapi-line:#D9A9C1;
+  --code-bg:#1F1E1D;--code-text:#E9E7DF;--code-dim:#8F8C84;--code-line:#302F2C;
+  --j-k:#3D3D3A;--j-s:#9A4A2C;--j-n:#2C6383;--j-b:#8A4468;
+  --shadow-sm:0 1px 2px rgba(20,20,19,.045);
+  --shadow:0 1px 2px rgba(20,20,19,.04),0 6px 20px rgba(20,20,19,.05);
+  --shadow-lg:0 2px 6px rgba(20,20,19,.06),0 22px 56px rgba(20,20,19,.16);
+  --serif:ui-serif,"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Songti SC","STSong","Noto Serif CJK SC",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --side-w:264px;
+  color-scheme:light;
+}
+[data-theme="dark"]{
+  --bg:#262624;--sidebar:#1F1E1D;--surface:#30302E;--surface-2:#2B2B29;--surface-3:#383835;
+  --border:#3E3D39;--border-strong:#4C4B46;
+  --text:#F5F4EE;--text-2:#C2C0B6;--muted:#9C9A91;--muted-ink:#A9A79E;
+  --accent:#D97757;--accent-hover:#E38A6C;--accent-tint:rgba(217,119,87,.15);
+  --focus:rgba(217,119,87,.45);
+  --hover:rgba(255,255,255,.05);--active:rgba(255,255,255,.085);
+  --ok:#8DC69B;--ok-bg:rgba(84,150,99,.2);--bad:#EE9C92;--bad-bg:rgba(196,84,73,.18);--run:#E6B26C;--run-bg:rgba(201,136,52,.2);--wait:#BAB8AF;--wait-bg:rgba(255,255,255,.075);
+  --java:#E5BD92;--java-bg:rgba(201,141,82,.17);--go:#8CCBD3;--go-bg:rgba(84,164,174,.17);--py:#AEC2EA;--py-bg:rgba(112,142,204,.19);
+  --api:#98C6E2;--api-bg:rgba(84,144,186,.16);--api-line:rgba(122,172,206,.38);
+  --noapi:#E8AFCB;--noapi-bg:rgba(196,112,154,.15);--noapi-line:rgba(214,146,180,.45);
+  --code-bg:#191918;--code-line:#2B2A28;
+  --j-k:#E9E7DF;--j-s:#EBA184;--j-n:#98C6E2;--j-b:#E8AFCB;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.22);
+  --shadow:0 1px 2px rgba(0,0,0,.2),0 8px 22px rgba(0,0,0,.22);
+  --shadow-lg:0 2px 8px rgba(0,0,0,.32),0 26px 60px rgba(0,0,0,.48);
+  color-scheme:dark;
+}
+

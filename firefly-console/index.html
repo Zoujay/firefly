@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Firefly 控制台</title>
+    <script>
+      // 尽早确定主题，避免页面先闪一下浅色
+      (function () {
+        var q = new URLSearchParams(location.search), t = q.get('theme');
+        if (t !== 'dark' && t !== 'light') { try { t = JSON.parse(localStorage.getItem('firefly.theme')); } catch (e) { t = null; } }
+        document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
