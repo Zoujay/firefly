@@ -687,8 +687,10 @@ OAuth Token、API Key 或其他凭据；Subscription 通过 GitHub Delivery Head
    返回 `403`，不能绑定 Hook ID 或写业务 Outbox。
 8. `ping` 使用 §11.3 的专用模型，不通过 push/PR 解析器；普通事件继续执行业务
    白名单检查。
-9. 原子插入 Delivery Inbox；重复 Delivery 直接返回成功。
-10. 对业务事件在同一事务写入 Outbox；对 `ping` 直接写入终态，不进入 Kafka。
+9. 原子插入 Delivery Inbox；重复 Delivery 直接返回成功（被拒绝过的 ping 例外，
+   见 13.1）。
+10. 对业务事件在同一事务写入 Outbox；对 `ping` 直接写入结果（`SUCCESS` 或 `REJECTED`），
+    不进入 Kafka。
 11. 返回 `202 Accepted`。
 
 签名必须基于原始请求体计算。不能将 JSON 反序列化后重新序列化再验签，因为
@@ -699,10 +701,12 @@ OAuth Token、API Key 或其他凭据；Subscription 通过 GitHub Delivery Head
 `X-GitHub-Event: ping` 必须在通用事件反序列化之前分流。验签、Delivery ID 和
 Repository ID 校验与业务事件相同，并额外执行：
 
-1. 将 `X-GitHub-Hook-ID` 与 `payload.hook.hook_id` 比较，两者必须相同；GitHub
-   官方 ping schema 的 Hook ID 字段不是 `payload.hook.id`，也不是 payload 顶层字段。
+1. 将 `X-GitHub-Hook-ID` 与 payload 顶层的 `hook_id` 比较，两者必须相同。GitHub
+   ping 的 Hook ID 在顶层 `hook_id`；`hook` 对象里对应的字段是 `hook.id`（与
+   `hook_id` 相同，顶层缺失时作为后备），并没有 `hook.hook_id`。
 2. Subscription 已保存 `webhook_id` 时，二者还必须与其一致；不一致返回 `403`、
-   在已经通过签名和 Repository ID 校验的前提下将 Delivery 写为终态 `REJECTED`
+   在已经通过签名和 Repository ID 校验的前提下将 Delivery 写为 `REJECTED`（同一个
+   Delivery ID 重新投递时会重新校验，见 13.1）
    并告警，不写 Outbox。
 3. `PROVISIONING` 且 `webhook_id` 尚未保存时，只有 HMAC、Target Repository ID、
    payload Repository ID 和 payload Hook ID 全部一致，才允许条件更新绑定
@@ -827,6 +831,21 @@ INSERT github_webhook_delivery
 - 不重复写 Outbox。
 - 不重复触发 Pipeline。
 - 返回成功，避免 GitHub 将请求标记为失败。
+
+例外是已经存在、状态为 `REJECTED` 的 ping：重新执行 11.3 的校验和绑定，结果写回
+原来那条记录；通过时返回 `202`（`ACCEPTED`），仍不通过时返回 `403`。这样在修正配置
+或程序之后，可以用 GitHub 的 Redeliver 让订阅重新激活，`MANUAL` 订阅也有办法恢复。
+ping 不写 Outbox、不触发 Pipeline，重新校验没有副作用。
+
+- 只有记录属于这次定位到的同一个 Subscription、同一个 Repository 时才重新校验。
+  `X-GitHub-Delivery` 不在签名范围内，不能让别的 Subscription 签名的请求借用这个 ID
+  改写记录；不满足时按重复处理。
+- 重新校验前按主键锁住这条记录，确认它仍是 `REJECTED`。同一个 ping 的两次重新投递
+  同时到达时，后到的那个看到已经是 `SUCCESS`，按重复处理。
+- GitHub 只能重新投递最近 3 天的投递。更早被拒绝的 ping 需要让 GitHub 发一个新的：
+  `AUTO` 调用 Firefly 的 ping 接口；`MANUAL` 在 GitHub 上删除并重新添加 Webhook，或者
+  调用 GitHub 的 `POST /repos/{owner}/{repo}/hooks/{hook_id}/pings`。新的 ping 有新的
+  Delivery ID，按正常流程处理。
 
 ### 13.2 Delivery-Pipeline 幂等
 
@@ -1204,7 +1223,7 @@ User-Agent: firefly-github
 | Repository ID 不匹配 | 403 | 拒绝伪造或错投请求 |
 | Hook ID、Target ID 与 Repository ID 不一致 | 403 | 不绑定 Hook ID、不写业务 Outbox |
 | Ping Hook ID 不匹配 | 403/Delivery `REJECTED` | 不触发 Pipeline 并告警 |
-| Delivery 重复 | 202/200 | 不重复入队 |
+| Delivery 重复 | 202/200 | 不重复入队；被拒绝过的 ping 重新投递时重新校验，仍不通过返回 403（13.1） |
 | Kafka 不可用 | Delivery + Outbox 可恢复 | 不丢失事件 |
 | Pipeline 创建失败 | Delivery-Pipeline `RETRYABLE`/`DEAD` | 有限次数单 Pipeline 重试 |
 | PROCESSING 租约超时 | `RETRYABLE`/`DEAD` | 条件回收、有限重试并告警 |

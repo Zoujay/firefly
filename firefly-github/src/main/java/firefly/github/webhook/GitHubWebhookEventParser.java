@@ -43,7 +43,7 @@ public class GitHubWebhookEventParser {
         String repositoryUrl = text(repository.path("html_url"));
         String cloneUrl = text(repository.path("clone_url"));
         String action = text(root.path("action"));
-        Long hookId = nullableLong(root.path("hook").path("hook_id"));
+        Long hookId = hookId(root);
         JsonNode sender = root.path("sender");
 
         String ref = null;
@@ -105,6 +105,14 @@ public class GitHubWebhookEventParser {
 
     private Long nullableLong(JsonNode node) {
         return node != null && node.canConvertToLong() ? node.longValue() : null;
+    }
+
+    // ping 里的 Hook ID：GitHub 把它放在顶层的 hook_id，hook 对象里对应的字段是 id（两者相同），
+    // 并没有 hook.hook_id。以前读的是 hook.hook_id，永远是 null，所以每个 ping 都被拒绝，订阅一直激活不了。
+    // 顶层字段缺失时退回 hook.id；其他事件没有这两个字段，结果是 null
+    private Long hookId(JsonNode root) {
+        Long hookId = nullableLong(root.path("hook_id"));
+        return hookId != null ? hookId : nullableLong(root.path("hook").path("id"));
     }
 
     private GitHubIntegrationException invalidPayload(String message, Throwable cause) {
