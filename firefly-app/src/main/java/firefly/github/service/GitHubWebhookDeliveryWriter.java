@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Objects;
 
 @Service
 @Slf4j
@@ -47,7 +48,21 @@ public class GitHubWebhookDeliveryWriter {
         GitHubWebhookEvent event,
         String rawPayload,
         Long headerHookId) {
-        if (deliveryRepository.findByDeliveryId(event.deliveryId()).isPresent()) {
+        GitHubWebhookDeliveryEntity stored =
+            deliveryRepository.findByDeliveryId(event.deliveryId()).orElse(null);
+        if (stored != null) {
+            // GitHub 重新投递（Redeliver）时 X-GitHub-Delivery 不变。被拒绝过的 ping 重新校验一次绑定，
+            // 否则被拒绝的 ping 再投递也只会得到“重复”：MANUAL 订阅在 Firefly 里没有别的办法再要一个 ping，
+            // 订阅就永远激活不了。签名和仓库刚在入口重新校验过，ping 也不写 Outbox，重做一遍没有副作用。
+            // 只认同一个订阅、同一个仓库的记录：Delivery ID 不在签名范围内，不能让别的订阅签名的请求
+            // 借用这个 ID 改写它。其他事件、已经成功的 ping 照旧按重复处理
+            if (event.ping()
+                && isRejectedPing(stored)
+                && Objects.equals(stored.getSubscriptionId(), subscription.getId())
+                && Objects.equals(stored.getRepositoryId(), event.repositoryId())
+                && stillRejected(stored)) {
+                return finishPing(stored, subscription, event, headerHookId, now());
+            }
             return GitHubDeliveryWriteResult.duplicate();
         }
         LocalDateTime now = now();
@@ -67,27 +82,51 @@ public class GitHubWebhookDeliveryWriter {
                     .setReceivedAt(now));
 
         if (event.ping()) {
-            String rejection = bindPing(subscription, event, headerHookId, now);
-            if (rejection != null) {
-                delivery.setStatus(GitHubDeliveryStatus.REJECTED)
-                    .setLastError(rejection)
-                    .setProcessingFinishedAt(now);
-                deliveryRepository.save(delivery);
-                log.warn(
-                    "Rejected GitHub ping delivery {} for subscription {}: {}",
-                    event.deliveryId(),
-                    subscription.getPublicId(),
-                    rejection);
-                return GitHubDeliveryWriteResult.rejectedResult();
-            }
-            delivery.setStatus(GitHubDeliveryStatus.SUCCESS).setProcessingFinishedAt(now);
-            deliveryRepository.save(delivery);
-            return GitHubDeliveryWriteResult.accepted();
+            return finishPing(delivery, subscription, event, headerHookId, now);
         }
         outboxService.enqueue(
             KafkaConfiguration.GITHUB_WEBHOOK_TOPIC,
             new GitHubWebhookMessage(event.deliveryId(), event.deliveryId()));
         return GitHubDeliveryWriteResult.accepted();
+    }
+
+    // 校验 ping 的绑定并记下结果：新收到的 ping，以及重新投递的、被拒绝过的 ping 都走这里
+    private GitHubDeliveryWriteResult finishPing(
+        GitHubWebhookDeliveryEntity delivery,
+        GitHubRepositorySubscriptionEntity subscription,
+        GitHubWebhookEvent event,
+        Long headerHookId,
+        LocalDateTime now) {
+        String rejection = bindPing(subscription, event, headerHookId, now);
+        if (rejection != null) {
+            delivery.setStatus(GitHubDeliveryStatus.REJECTED)
+                .setLastError(rejection)
+                .setProcessingFinishedAt(now);
+            deliveryRepository.save(delivery);
+            log.warn(
+                "Rejected GitHub ping delivery {} for subscription {}: {}",
+                event.deliveryId(),
+                subscription.getPublicId(),
+                rejection);
+            return GitHubDeliveryWriteResult.rejectedResult();
+        }
+        // 重新校验通过时，清掉上次被拒绝的原因
+        delivery.setStatus(GitHubDeliveryStatus.SUCCESS)
+            .setLastError("")
+            .setProcessingFinishedAt(now);
+        deliveryRepository.save(delivery);
+        return GitHubDeliveryWriteResult.accepted();
+    }
+
+    private static boolean isRejectedPing(GitHubWebhookDeliveryEntity delivery) {
+        return "ping".equals(delivery.getEventType())
+            && delivery.getStatus() == GitHubDeliveryStatus.REJECTED;
+    }
+
+    // 锁住这条投递，确认它现在仍是 REJECTED：同一个 ping 的两次重新投递同时到达时，后到的那个在这里
+    // 等前一个提交，看到已经是 SUCCESS 就按重复处理，不会再把前一个的结果改回 REJECTED
+    private boolean stillRejected(GitHubWebhookDeliveryEntity stored) {
+        return GitHubDeliveryStatus.REJECTED.name().equals(deliveryRepository.lockStatus(stored.getId()));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -138,8 +177,11 @@ public class GitHubWebhookDeliveryWriter {
             if (bound == 1) {
                 return null;
             }
+            // 条件更新没有命中，说明并发的请求先改了这个订阅。用加锁读取拿最新提交的那一行：
+            // MySQL 默认的可重复读隔离级别下，普通读取看到的是本事务开始时的快照（还没绑定），
+            // 会把“已经绑定到同一个 Hook”误判成“绑定到了别的 Hook”
             GitHubRepositorySubscriptionEntity current =
-                subscriptionRepository.findById(subscription.getId()).orElse(null);
+                subscriptionRepository.findByIdForUpdate(subscription.getId()).orElse(null);
             return current != null
                 && headerHookId.equals(current.getWebhookId())
                 && current.getStatus() == GitHubSubscriptionStatus.ACTIVE
@@ -164,8 +206,9 @@ public class GitHubWebhookDeliveryWriter {
         if (activated == 1) {
             return null;
         }
+        // 同上：用加锁读取拿最新提交的那一行，不用本事务开始时的快照
         GitHubRepositorySubscriptionEntity current =
-            subscriptionRepository.findById(subscription.getId()).orElse(null);
+            subscriptionRepository.findByIdForUpdate(subscription.getId()).orElse(null);
         return current != null
             && headerHookId.equals(current.getWebhookId())
             && current.getStatus() == GitHubSubscriptionStatus.ACTIVE

@@ -17,6 +17,14 @@ public interface GitHubWebhookDeliveryRepository
 
     Optional<GitHubWebhookDeliveryEntity> findByDeliveryId(String deliveryId);
 
+    // 重新校验被拒绝过的 ping 之前，按主键锁住这条投递并读出它最新提交的状态。返回标量而不是实体：
+    // 同一个事务里先用 findByDeliveryId 加载过这一行，实体查询会直接给回那个旧对象，读不到别人刚提交的状态。
+    // 按主键加锁，不在 delivery_id 的唯一索引上加间隙锁，不影响并发插入新的投递
+    @Query(
+        value = "select status from github_webhook_delivery where id = :id for update",
+        nativeQuery = true)
+    String lockStatus(@Param("id") Long id);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
         """

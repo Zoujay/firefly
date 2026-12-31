@@ -173,6 +173,10 @@ Firefly 通过一个 GitHub OAuth App 接入 GitHub。一个 Repository 只有�
 
 `AUTO` 模式使用 OAuth Token 创建、更新、ping 和删除 GitHub Repository Webhook；`MANUAL` 模式只在首次创建时返回一次 Secret，由管理员在 GitHub 设置中注册。
 
+`MANUAL` 模式在 GitHub 上添加 Webhook 时，Payload URL 和 Secret 用订阅返回的值，Content type 要选 `application/json`。GitHub 默认的表单格式会得到 `415`，Firefly 不会记下这条 ping。
+
+ping 没有通过时订阅会一直停在 `PROVISIONING`，GitHub 的 Webhook 投递记录里这条 ping 显示 `403` 或 `415`。排除原因之后，让 GitHub 再发一次 ping：`AUTO` 订阅调用 `POST /api/github/subscriptions/{id}/ping`；`MANUAL` 订阅在 GitHub 上这个 Webhook 的 Recent Deliveries 里对那条 ping 点 Redeliver，Firefly 会重新校验它。GitHub 只能重新投递最近 3 天的记录；更早的，在 GitHub 上删除并重新添加这个 Webhook（Payload URL、Secret 不变），或者调用 GitHub 的 `POST /repos/{owner}/{repo}/hooks/{hook_id}/pings`。
+
 #### 匹配规则
 
 | 项目 | 规则 |
@@ -744,6 +748,10 @@ Firefly connects to GitHub through one GitHub OAuth App. A repository has exactl
 6. From then on, `push` and `pull_request` events of that repository trigger every matching Pipeline.
 
 `AUTO` mode uses the OAuth token to create, update, ping, and delete the GitHub repository webhook. `MANUAL` mode returns the secret once, when the subscription is first created, and an administrator registers the webhook in the GitHub settings.
+
+When you add the webhook for a `MANUAL` subscription on GitHub, use the payload URL and secret the subscription returned, and set Content type to `application/json`. GitHub's default form encoding gets `415`, and Firefly does not record that ping.
+
+If the ping does not pass, the subscription stays `PROVISIONING` and the ping shows `403` or `415` in the webhook's deliveries on GitHub. Once the cause is fixed, have GitHub send the ping again. An `AUTO` subscription can call `POST /api/github/subscriptions/{id}/ping`. For a `MANUAL` subscription, click Redeliver on that ping under the webhook's Recent Deliveries on GitHub, and Firefly checks it again. GitHub can only redeliver deliveries from the last 3 days; for an older one, delete the webhook on GitHub and add it again with the same payload URL and secret, or call GitHub's `POST /repos/{owner}/{repo}/hooks/{hook_id}/pings`.
 
 #### Matching rules
 
